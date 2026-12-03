@@ -26,6 +26,14 @@ def check_true(name, cond):
     check(name, bool(cond), True)
 
 
+def check_raises(name, exc_type, fn):
+    try:
+        fn()
+        check(name, "no-raise", exc_type.__name__)
+    except exc_type:
+        check(name, exc_type.__name__, exc_type.__name__)
+
+
 import tkinter as tk
 
 import hotkeys as hkmod
@@ -40,9 +48,23 @@ app._metas = [{"enabled": True}, {"enabled": True}]
 root.update()
 
 print("== hotkeys 模块 ==")
-check("默认绑定含 snip", [b[0] for b in hkmod.DEFAULT_BINDINGS][:1], ["snip"])
-check("默认绑定含 show", [b[0] for b in hkmod.DEFAULT_BINDINGS][1], "show")
+print("== 热键配置解析 ==")
+check("默认配置 snip=F4", hkmod.DEFAULT_CONFIG.get("snip"), "F4")
+check("默认配置 show=Ctrl+O", hkmod.DEFAULT_CONFIG.get("show"), "Ctrl+O")
+check("parse_combo Ctrl+O", hkmod.parse_combo("Ctrl+O")[2], "Ctrl+O")
+check("parse_combo Ctrl+Alt+M 规范化", hkmod.parse_combo("Ctrl+Alt+M")[2], "Ctrl+Alt+M")
+check("parse_combo F4", hkmod.parse_combo("F4")[2], "F4")
+check_raises("parse_combo 拒绝无修饰键单字母", hkmod.HotkeyError,
+             lambda: hkmod.parse_combo("O"))
+check_raises("parse_combo 拒绝空描述", hkmod.HotkeyError, lambda: hkmod.parse_combo(""))
+check_raises("parse_combo 拒绝 F25", hkmod.HotkeyError, lambda: hkmod.parse_combo("F25"))
+check("tk_sequences Ctrl+O", hkmod.tk_sequences("Ctrl+O"), ["<Control-o>", "<Control-O>"])
+check("tk_sequences F4", hkmod.tk_sequences("F4"), ["<F4>"])
+bindings = hkmod.build_bindings(hkmod.DEFAULT_CONFIG)
+check("默认绑定含 snip", [b[0] for b in bindings][:1], ["snip"])
+check("默认绑定含 show", [b[0] for b in bindings][1], "show")
 check_true("status_hint 提及截图取词", "截图取词" in hkmod.status_hint())
+check_true("app 配置加载默认值（show=Ctrl+O）", app._hk_config.get("show") == "Ctrl+O")
 if sys.platform == "win32":
     check_true("Windows 下 available=True（注册热键）", hkmod.HotkeyManager().available)
 else:
@@ -50,8 +72,10 @@ else:
 check_true("poll 空队列不抛异常", hkmod.HotkeyManager().poll(lambda a: None) is None)
 
 print("== 应用内快捷键绑定 ==")
-check_true("root 绑定了 F4", bool(root.bind("<F4>")))
+check_true("root 绑定了 F4（默认 snip 键）", bool(root.bind("<F4>")))
 check_true("输入框绑定了 F4", bool(app.entry.bind("<F4>")))
+check_true("root 绑定了 Ctrl+O（默认 show 键）",
+           bool(root.bind("<Control-o>")) and bool(root.bind("<Control-O>")))
 check_true("Ctrl+F 绑定（聚焦输入框）", bool(root.bind_all("<Control-f>")))
 
 print("== Ctrl+F 聚焦输入框 ==")
@@ -82,6 +106,21 @@ check("poll 取出排队动作", got, ["snip"])
 hkm.dispatch_test("show")
 app._poll_hotkeys()
 check("poll 周期分发消费队列动作", hkm.q.empty(), True)
+
+print("== 热键重配置（restart 换绑） ==")
+if sys.platform == "win32":
+    r = hkm.restart(hkmod.build_bindings({"snip": "Ctrl+Alt+K", "show": "Ctrl+O"}))
+    check_true("restart 后平台可用", r)
+    check_true("restart 后 snip 注册成功（Ctrl+Alt+K 未被占用）", "snip" in hkm.registered)
+    # 换绑后应用内按键也应跟随：root 上 Ctrl+Alt+k 生效、F4 解绑
+    app._hk_config = {"snip": "Ctrl+Alt+K", "show": "Ctrl+O"}
+    app._apply_hotkeys()
+    check_true("应用内跟随新配置 Ctrl+Alt+K", bool(root.bind("<Control-Alt-k>")))
+    check("应用内旧 F4 已解绑", root.bind("<F4>"), "")
+    # 还原默认配置
+    app._hk_config = dict(hkmod.DEFAULT_CONFIG)
+    app._apply_hotkeys()
+    check_true("还原默认后 F4 重新绑定", bool(root.bind("<F4>")))
 
 print("== 截图取词热键链路：隐藏主窗 -> 选区 -> OCR -> 恢复 ==")
 # 注入固定 OCR 结果（不抓真实桌面：真人用机器上屏幕内容不可控，天然不稳定）

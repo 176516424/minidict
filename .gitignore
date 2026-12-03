@@ -16,6 +16,9 @@ mywords.json
 # 运行时生成（查词历史，个人数据）
 history.json
 
+# 运行时生成（热键用户配置，个人偏好）
+hotkeys.json
+
 # 截图与测试产物
 *.png
 run.log

@@ -24,6 +24,7 @@ BUILTIN = os.path.join(ASSETS, "builtin.csv")
 CONFIG = os.path.join(HERE, "dicts.json")
 MYWORDS = os.path.join(HERE, "mywords.json")
 HISTORY = os.path.join(HERE, "history.json")
+HOTKEYS_CFG = os.path.join(HERE, "hotkeys.json")   # 热键用户配置（可改键）
 SEED = os.path.join(ASSETS, "我的生词表.csv")
 
 # 离线发音：Windows SAPI TTS（优先选英文语音；零第三方依赖）
@@ -312,7 +313,8 @@ class MiniDictApp:
         self.status = ttk.Label(bottom, text="", foreground="#555555")
         self.status.pack(side="left")
         ttk.Button(bottom, text="历史", command=self._open_history).pack(side="right")
-        ttk.Button(bottom, text="我的单词", command=self._open_mywords).pack(side="right", padx=8)
+        ttk.Button(bottom, text="快捷键", command=self._open_hotkey_cfg).pack(side="right", padx=8)
+        ttk.Button(bottom, text="我的单词", command=self._open_mywords).pack(side="right")
         ttk.Button(bottom, text="词库管理", command=self._open_dictmgr).pack(side="right", padx=8)
         self._refresh_status()
         self._show_welcome()
@@ -322,22 +324,190 @@ class MiniDictApp:
         self._setup_hotkeys()
 
     def _setup_hotkeys(self):
-        """应用内快捷键（全平台）+ 全局热键（Windows，零依赖 ctypes）。"""
+        """应用内快捷键（全平台）+ 全局热键（Windows，零依赖 ctypes）。
+        热键来自 hotkeys.json 用户配置（默认 snip=F4、show=Ctrl+O）。"""
         import hotkeys as hkmod
         self._pre_snip_visible = True
-        # 应用内：F4 截图取词
-        self.root.bind("<F4>", lambda e: self._snip_capture())
-        self.entry.bind("<F4>", lambda e: self._snip_capture())
-        # 应用内：Ctrl+F 聚焦输入框
+        self.hotkeys = None
+        self._hk_seqs: list[str] = []          # 已注册的应用内 bind 序列，便于重绑
+        self._hk_editing: str | None = None    # 设置对话框正在捕获键的动作
+        self._hk_config = self._load_hk_config()
+        self._apply_hotkeys(start_poll=True)
+        # 应用内固定快捷键：Ctrl+F 聚焦输入框（不参与配置）
         self.root.bind_all("<Control-f>", lambda e: (self._focus_entry(), "break")[1])
         self.root.bind_all("<Control-F>", lambda e: (self._focus_entry(), "break")[1])
-        # 全局热键（窗口不在前台也能按）
+
+    def _load_hk_config(self) -> dict:
+        import hotkeys as hkmod
+        cfg = dict(hkmod.DEFAULT_CONFIG)
         try:
-            self.hotkeys = hkmod.HotkeyManager()
-            if self.hotkeys.available:
-                self.root.after(100, self._poll_hotkeys)
+            with open(HOTKEYS_CFG, "r", encoding="utf-8") as f:
+                cfg.update(json.load(f))
         except Exception:
-            self.hotkeys = None
+            pass
+        return {k: v for k, v in cfg.items() if k in hkmod.ACTION_NAMES}
+
+    def _save_hk_config(self):
+        try:
+            with open(HOTKEYS_CFG, "w", encoding="utf-8") as f:
+                json.dump(self._hk_config, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def _apply_hotkeys(self, start_poll: bool = False):
+        """按 _hk_config 应用热键：重绑应用内按键 + 重注册全局热键。"""
+        import hotkeys as hkmod
+        # 解除旧的应用内绑定
+        for seq in self._hk_seqs:
+            for w in (self.root, self.entry):
+                try:
+                    w.unbind(seq)
+                except Exception:
+                    pass
+        self._hk_seqs = []
+        # 应用内绑定（跟随配置）
+        for action, spec in self._hk_config.items():
+            if action not in hkmod.ACTION_NAMES:
+                continue
+            for seq in hkmod.tk_sequences(spec):
+                try:
+                    self.root.bind(seq, lambda e, a=action: self._on_hotkey(a))
+                    self.entry.bind(seq, lambda e, a=action: self._on_hotkey(a))
+                    self._hk_seqs.append(seq)
+                except Exception:
+                    pass
+        # 全局热键：重启热键线程（旧线程经 WM_QUIT 退出并注销旧键）
+        bindings = hkmod.build_bindings(self._hk_config)
+        if self.hotkeys is not None:
+            self.hotkeys.restart(bindings)
+        else:
+            try:
+                self.hotkeys = hkmod.HotkeyManager(bindings)
+            except Exception:
+                self.hotkeys = None
+        if start_poll and self.hotkeys is not None and self.hotkeys.available:
+            self.root.after(100, self._poll_hotkeys)
+
+    # ---------- 快捷键设置对话框 ----------
+
+    def _open_hotkey_cfg(self):
+        import hotkeys as hkmod
+        win = tk.Toplevel(self.root)
+        win.title("快捷键设置")
+        win.resizable(False, False)
+        win.transient(self.root)
+        tk.Label(win, text="点「修改」后直接按下新组合键\n（需含 Ctrl/Alt/Win 修饰键，或为 F1-F24）",
+                 fg="#666666", justify="left").pack(anchor="w", padx=14, pady=(12, 4))
+        rows: dict[str, tuple] = {}
+        for action in hkmod.ACTION_NAMES:
+            f = tk.Frame(win)
+            f.pack(fill="x", padx=14, pady=4)
+            tk.Label(f, text=hkmod.ACTION_NAMES[action], width=9,
+                     anchor="w").pack(side="left")
+            lbl = tk.Label(f, text=self._hk_config.get(action, "—"), width=14,
+                           relief="groove", anchor="center")
+            lbl.pack(side="left", padx=(8, 0))
+            btn = tk.Button(f, text="修改", width=6, cursor="hand2",
+                            command=lambda a=action, l=lbl: self._capture_hotkey(a, l, win))
+            btn.pack(side="left", padx=8)
+            rows[action] = (lbl, btn)
+        btns = tk.Frame(win)
+        btns.pack(fill="x", padx=14, pady=(10, 12))
+        tk.Button(btns, text="恢复默认", relief="flat", cursor="hand2",
+                  command=lambda: self._reset_hotkeys(rows, win)).pack(side="left")
+        tk.Button(btns, text="关闭", relief="flat", cursor="hand2",
+                  command=win.destroy).pack(side="right")
+        win.grab_set()
+
+    def _reset_hotkeys(self, rows, win):
+        import hotkeys as hkmod
+        self._hk_config = dict(hkmod.DEFAULT_CONFIG)
+        self._save_hk_config()
+        self._apply_hotkeys()
+        for action, (lbl, _btn) in rows.items():
+            lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+        self._update_hotkey_hint()
+        _ = win
+
+    def _capture_hotkey(self, action: str, lbl, win):
+        """进入按键捕获模式：下一次按键即为新热键（Esc 取消）。"""
+        self._hk_editing = action
+        lbl.config(text="按下新组合键…", fg="#b14500")
+
+        def on_key(e):
+            if self._hk_editing != action:
+                return
+            win.unbind("<KeyPress>")
+            self._hk_editing = None
+            if e.keysym == "Escape":
+                lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+                return "break"
+            # 从事件还原组合键：state 位 Windows Tk 掩码 Shift=0x1 Control=0x4，
+            # Alt 在 Windows 上是 0x20000（X11 Mod1 为 0x8，一并兼容）
+            mods = []
+            if e.state & 0x0004:
+                mods.append("Ctrl")
+            if e.state & (0x0008 | 0x20000):
+                mods.append("Alt")
+            if e.state & 0x0001:
+                mods.append("Shift")
+            key = e.keysym
+            if key in ("Control_L", "Control_R", "Alt_L", "Alt_R",
+                       "Shift_L", "Shift_R", "Meta_L", "Meta_R"):
+                lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+                return "break"
+            spec = "+".join(mods + [key])
+            import hotkeys as hkmod
+            try:
+                hkmod.parse_combo(spec)
+            except hkmod.HotkeyError as ex:
+                messagebox.showwarning("无效热键", str(ex), parent=win)
+                lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+                return "break"
+            # 两个动作不能共用同一组合键
+            other = [a for a, s in self._hk_config.items() if s == spec and a != action]
+            if other:
+                messagebox.showwarning("热键冲突",
+                                       f"{spec} 已被「{hkmod.ACTION_NAMES[other[0]]}」使用",
+                                       parent=win)
+                lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+                return "break"
+            self._apply_new_hotkey(action, spec, lbl, old=self._hk_config.get(action), win=win)
+            return "break"
+
+        win.bind("<KeyPress>", on_key)
+        win.focus_set()
+
+    def _apply_new_hotkey(self, action: str, spec: str, lbl, old, win):
+        """保存新热键并重注册；全局注册失败（被占用）时回退旧值。"""
+        import hotkeys as hkmod
+        self._hk_config[action] = spec
+        self._save_hk_config()
+        self._apply_hotkeys()
+        hk = self.hotkeys
+        if hk is not None and sys.platform == "win32" and action not in hk.registered:
+            messagebox.showwarning(
+                "注册失败",
+                f"{spec} 可能已被其他程序占用，全局热键未生效。\n已回退为 {old or '默认值'}。",
+                parent=win)
+            if old:
+                self._hk_config[action] = old
+            self._save_hk_config()
+            self._apply_hotkeys()
+        lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+        self._update_hotkey_hint()
+
+    def _update_hotkey_hint(self):
+        """按当前配置刷新状态栏热键提示。"""
+        import hotkeys as hkmod
+        if self.hotkeys is not None and self.hotkeys.available:
+            self.status.config(
+                text=hkmod.status_hint(hkmod.build_bindings(self._hk_config)) + "　",
+                foreground="#1a5fb4")
+        else:
+            self.status.config(
+                text=hkmod.status_hint(hkmod.build_bindings(self._hk_config)) + "　",
+                foreground="#555555")
 
     def _poll_hotkeys(self):
         if self.hotkeys is not None:
@@ -1192,12 +1362,13 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1].strip():
         app.var.set(sys.argv[1].strip())
         root.after(200, app._do_search)
-    # 快捷键提示（全局热键仅在 Windows 生效；应用内 F4 / Ctrl+F 全平台有效）
+    # 快捷键提示（全局热键仅在 Windows 生效；应用内快捷键全平台有效）
     import hotkeys as hkmod
+    hint = hkmod.status_hint(hkmod.build_bindings(app._hk_config))
     if app.hotkeys is not None and app.hotkeys.available:
-        app.status.config(text=hkmod.status_hint() + "　", foreground="#1a5fb4")
+        app.status.config(text=hint + "　", foreground="#1a5fb4")
     else:
-        app.status.config(text=hkmod.status_hint() + "　", foreground="#555555")
+        app.status.config(text=hint + "　", foreground="#555555")
     root.mainloop()
 
 
