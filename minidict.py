@@ -544,7 +544,10 @@ class MiniDictApp:
                 self.text.insert("end", s + "\n", "cn")
                 continue
             prev_ex = False
-            self.text.insert("end", s + "\n", "def")
+            en, cn = self._split_cn(s)  # 普通行也尝试拆行尾中文（词组释义整行的情况）
+            self.text.insert("end", en + "\n", "def")
+            if cn:
+                self.text.insert("end", cn + "\n", "cn")
 
     # ---------- 截图取词（借鉴欧路 SnipCapture，OCR 用开源 RapidOCR 离线识别） ----------
 
@@ -703,14 +706,28 @@ class MiniDictApp:
 
     @staticmethod
     def _plain_zh(definition: str) -> str:
-        """释义转纯文本并优先抽取中文段（MDX 释义是 HTML，内置词库已含中文）。"""
-        import re as _re
-        t = _re.sub(r"<[^>]+>", " ", definition)
-        t = _re.sub(r"\s+", " ", t).strip()
-        segs = [s.strip(" ;；,，.") for s in _re.split(r"[;；]| {2,}", t)]
-        zh = [s for s in segs if HAS_CJK.search(s)]
-        out = "；".join(zh) if zh else t
-        return out[:80] + ("…" if len(out) > 80 else "")
+        """抽取词条释义里的中文释义段（弹窗用）。
+        Oxford 行式释义：优先取纯中文 run；无中文再退英文（词边界截断，不切半词）。"""
+        t = re.sub(r"/[^/\n]{1,60}/", " ", definition)      # 去音标 /ˈriːəli/
+        t = re.sub(r"\b(NAmE|BrE)\b", " ", t)
+        runs: list[str] = []
+        for m in re.findall(r"[\u4e00-\u9fff][\u4e00-\u9fff、，；。！？·（）()]*", t):
+            seg = m.rstrip("、，；。！？·")
+            if len(seg) >= 2 and seg not in runs:
+                runs.append(seg)
+        if runs:
+            out = "；".join(runs[:3])                           # 只取前几段（后面是例句译文）
+            if len(out) > 40:                                # 优先在分号处截断
+                cut = out[:40]
+                i = cut.rfind("；")
+                out = (cut[:i] if i > 10 else cut) + "…"
+            return out
+        t = re.sub(r"\s+", " ", definition).strip()
+        if len(t) > 70:
+            cut = t[:70]
+            i = cut.rfind(" ")
+            t = (cut[:i] if i > 20 else cut) + "…"
+        return t
 
     def _lookup_zh(self, word: str) -> tuple[str, str] | None:
         """快速取释义：显示词库直查 -> 词形还原兜底。返回 (实际命中的词, 中文释义)。"""
@@ -738,16 +755,28 @@ class MiniDictApp:
                     break
         else:
             seen: set[str] = set()
-            for w in tokens[:6]:
+            # 词组优先：n-gram 命中的词组（feel like 等）整行置顶，语义比拆词准确
+            phrase = self._phrase_query(tokens)
+            if phrase:
+                for d in self._active_dicts():
+                    if getattr(d, "_mgr", None) is not None:
+                        continue
+                    ents = self._phrase_entries(d, phrase)
+                    if ents:
+                        rows.append((f"{phrase} 〔词组〕",
+                                     self._plain_zh(ents[0].definition)))
+                        break
+                seen.update(w.casefold() for w in phrase.split())
+            for w in tokens:
+                if len(rows) >= 5:
+                    break
                 key = w.casefold()
-                if key in seen:
+                if key in seen or w.lower() in STOPWORDS:
                     continue
                 seen.add(key)
                 hit = self._lookup_zh(w)
                 if hit:
                     rows.append(hit)
-                else:
-                    rows.append((w, "（词库未收录）"))
 
         pop = tk.Toplevel(self.root)
         pop.wm_overrideredirect(True)
@@ -1065,6 +1094,19 @@ class MiniDictApp:
 
     # ---------- 截图整句模式（词组优先 + 逐词可点） ----------
 
+    @staticmethod
+    def _fmt_phrase_def(defi: str) -> str:
+        """词组词条（如 feel like sth）无义项编号，转换时整条是一行——
+        在'中文段之后的英文例句'处断行，行级渲染器才能拆出灰色译文行。"""
+        if "\n" in defi:
+            return defi
+        return re.sub(r"(?<=[\u4e00-\u9fff。！？；])\s+(?=[A-Za-z\"'])", "\n", defi)
+
+    def _fmt_phrase_entries(self, entries):
+        for e in entries:
+            e.definition = self._fmt_phrase_def(e.definition)
+        return entries
+
     def _phrase_entries(self, d, gram: str):
         """单词库的词组查询：精确命中 → Oxford 式占位符尾巴匹配。
         如 'feel like' 命中词头 'feel like sth'（尾部全是 sth/like doing 等占位符）。
@@ -1076,7 +1118,7 @@ class MiniDictApp:
         found = d.lookup(gram)
         real = [e for e in found if not _is_redirect(e.definition)]
         if real:
-            return real
+            return self._fmt_phrase_entries(real)
         g = normalize(gram)
         if " " not in g:
             return []
@@ -1092,8 +1134,8 @@ class MiniDictApp:
         for k in cand:
             entries.extend(e for e in d.lookup(k) if not _is_redirect(e.definition))
         if entries:
-            return entries
-        return d.lookup(cand[0]) if cand else []
+            return self._fmt_phrase_entries(entries)
+        return self._fmt_phrase_entries(d.lookup(cand[0])) if cand else []
 
     def _phrase_query(self, tokens: list[str]) -> str:
         """n-gram 词组优先：3 词 → 2 词连续组合，返回首个命中显示词库的词组。
@@ -1110,22 +1152,25 @@ class MiniDictApp:
         return ""
 
     def _show_sentence(self, text: str, tokens: list[str]):
-        """句子模式视图：原句 + 词组命中（可点）+ 实义词逐个可点 + 自动查主查询。"""
+        """句子模式视图：原句 + 一行可点查词（词组置顶）+ 自动查主查询。"""
         phrase = self._phrase_query(tokens)
-        content = [t for t in tokens if t.lower() not in STOPWORDS]
+        phrase_set = set(phrase.casefold().split()) if phrase else set()
+        content = [t for t in tokens
+                   if t.lower() not in STOPWORDS and t.casefold() not in phrase_set]
         auto = phrase or (content[0] if content else (tokens[0] if tokens else ""))
         self.text.delete("1.0", "end")
         self.text.insert("end", "〔截图整句〕\n", "dict")
         self.text.insert("end", f"{text}\n\n", "word")
+        self.text.insert("end", "点击查词：", "dict")
         if phrase:
-            self.text.insert("end", "词组命中：", "dict")
+            self.text.insert("end", "【词组】", "dict")
             self.text.insert("end", phrase, ("phr_hit", "word"))
-            self.text.insert("end", "　（点击查词组释义）\n\n", "dict")
             self.text.tag_bind("phr_hit", "<Button-1>", lambda e: self._goto_word(phrase))
             self.text.tag_bind("phr_hit", "<Enter>", lambda e: self.text.config(cursor="hand2"))
             self.text.tag_bind("phr_hit", "<Leave>", lambda e: self.text.config(cursor=""))
-        show = content[:12] or tokens[:12]
-        self.text.insert("end", "点击单词查词：", "dict")
+            if content:
+                self.text.insert("end", "　", "def")
+        show = content[:12]
         for j, w in enumerate(show):
             tag = f"sentw{j}"
             self.text.insert("end", w, (tag, "word"))
