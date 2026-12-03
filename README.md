@@ -11,11 +11,11 @@ Windows：双击 `minidict.cmd`（优先用 `pythonw` 启动，不弹黑窗；�
 命令行方式：
 
 ```bash
-python3 minidict.py          # 需要图形环境；无显示器时先起 Xvfb 并设 DISPLAY
-python3 minidict.py word     # 启动并直接查 word
+python -m minidict            # 需要图形环境；无显示器时先起 Xvfb 并设 DISPLAY
+python -m minidict word       # 启动并直接查 word
 ```
 
-沙箱中可用：`Xvfb :99 -screen 0 1440x900x24 &` 然后 `DISPLAY=:99 python3 minidict.py`。
+沙箱中可用：`Xvfb :99 -screen 0 1440x900x24 &` 然后 `DISPLAY=:99 python -m minidict`。
 
 ## 功能
 
@@ -149,30 +149,32 @@ python tests/test_snip_popup.py   # 24 项：取词弹窗（需图形环境）
 ## 项目结构
 
 ```
-minidict/
-├── minidict.py            # 主程序：Tkinter 界面 + 截图取词 + 句子模式 + TTS 发音
-├── dictlib.py             # 查词引擎：词库加载 / 归一化 / 中文反查 / MDX·StarDict / 历史·生词
-├── affix.py               # Hunspell 词缀引擎（词形还原 / 词族）
-├── hotkeys.py             # 全局热键（F4 截图取词，Windows）
-├── ocr.py                 # 离线 OCR（RapidOCR，vendor wheels 零安装）
-├── minidict.cmd           # Windows 双击启动器
-├── assets/                # 随程序分发的数据文件
-│   ├── builtin.csv        #   内置示例词库
-│   └── 我的生词表.csv      #   「我的单词」初始种子（可自行修改）
-├── tests/                 # 脚本式测试：python tests/test_xxx.py 直接运行
-├── tools/                 # 辅助脚本（make_test_mdx.py 生成测试 MDX）
-├── docs/                  # 设计文档
-├── vendor/                # OCR 运行库 wheels（本地，不进 git，见上方下载说明）
-├── dicts/                 # 本地词库（不进 git：Oxford 等词条内容有版权）
-├── dicts.json             # 已导入词库路径与 SHA-256（运行时生成，不进 git）
-├── mywords.json           # 我的单词收藏（运行时生成，不进 git）
-├── history.json           # 查词历史（运行时生成，不进 git）
-└── hotkeys.json           # 热键用户配置（运行时生成，不进 git）
+minidict/                      # 仓库根
+├── minidict/                  # 应用包
+│   ├── app.py                 #   主程序：Tkinter 界面 + 截图取词 + 句子模式 + TTS 发音
+│   ├── dictlib.py             #   查词引擎：词库加载 / 归一化 / 中文反查 / MDX·StarDict / 历史·生词
+│   ├── affix.py               #   Hunspell 词缀引擎（词形还原 / 词族）
+│   ├── hotkeys.py             #   全局热键（F4 截图取词，Windows）
+│   └── ocr.py                 #   离线 OCR（RapidOCR，vendor wheels 零安装）
+├── minidict.cmd               # Windows 双击启动器（pythonw -m minidict）
+├── assets/                    # 随程序分发的数据文件
+│   ├── builtin.csv            #   内置示例词库
+│   └── 我的生词表.csv          #   「我的单词」初始种子（可自行修改）
+├── tests/                     # 脚本式测试：python tests/test_xxx.py 直接运行
+├── tools/                     # 辅助脚本（make_test_mdx.py 生成测试 MDX）
+├── docs/                      # 设计文档
+├── vendor/                    # OCR 运行库 wheels（本地，不进 git，见上方下载说明）
+├── dicts/                     # 本地词库（不进 git：Oxford 等词条内容有版权）
+├── dicts.json                 # 已导入词库路径与 SHA-256（运行时生成，不进 git）
+├── mywords.json               # 我的单词收藏（运行时生成，不进 git）
+├── history.json               # 查词历史（运行时生成，不进 git）
+└── hotkeys.json               # 热键用户配置（运行时生成，不进 git）
 ```
 
-模块保持与 `vendor/` 邻接的扁平布局：`ocr.py` 以自身位置定位
-`vendor/wheels/`，双击启动器与零安装设计均依赖此结构（见 `pyproject.toml`
-注释），故不采用 `src/` 包布局。
+数据与代码分离：`assets/`、`vendor/`、`dicts/` 与运行时 JSON 都在仓库根，
+包内只放代码；路径统一由 `minidict/__init__.py` 的 `ROOT` 派生。
+不采用 `src/` 布局——双击启动器直接在仓库根 `pythonw -m minidict`，
+无需安装即可运行（见 `pyproject.toml` 注释）。
 
 ## 版权说明
 

@@ -1,7 +1,8 @@
 # MiniDict 工具链配置。
 # 应用以源码形态分发：clone 后用 minidict.cmd（Windows）双击启动，
-# 不是 PyPI 包——不做 pip install（模块需与 vendor/ 邻接，ocr.py 以
-# 自身位置定位 vendor/wheels；数据文件经 assets/ 随仓库分发）。
+# 不是 PyPI 包——不做 pip install。仓库根是包 minidict/ 的父目录，
+# `pythonw -m minidict` 直接运行；数据文件经 assets/ 随仓库分发，
+# OCR wheels 放 vendor/（路径由 minidict/__init__.py 的 ROOT 统一派生）。
 
 [tool.ruff]
 line-length = 100

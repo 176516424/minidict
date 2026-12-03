@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import ocr as ocrmod  # noqa: E402
+from minidict import ocr as ocrmod  # noqa: E402
 
 PASS = 0
 FAIL = 0

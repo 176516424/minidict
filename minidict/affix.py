@@ -26,7 +26,7 @@ import os
 import re
 import unicodedata
 
-from dictlib import normalize
+from minidict.dictlib import normalize
 
 
 def _cond_regex(cond: str, suffix: bool) -> re.Pattern | None:
@@ -271,7 +271,7 @@ class HunspellDict:
     .dic 本身无释义，lookup 返回「词根 + 生成词族」，并支持变形词归位。"""
 
     def __init__(self, dic_path: str, name: str | None = None):
-        from dictlib import Entry
+        from minidict.dictlib import Entry
         self._Entry = Entry
         self._mgr = AffixMgr(dic_path)
         self.name = name or os.path.splitext(os.path.basename(dic_path))[0] + "（词缀）"

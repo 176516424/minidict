@@ -29,8 +29,8 @@ def check_true(name, cond):
 
 import tkinter as tk
 
-import minidict as md
-from affix import HunspellDict
+from minidict import app as md
+from minidict.affix import HunspellDict
 
 root = tk.Tk()
 root.withdraw()
@@ -71,7 +71,7 @@ check_true("HTML 释义剥标签且保留中文",
            "学习" in html_out and "研究" in html_out and "<" not in html_out)
 check_true("纯英文释义回退",
            app._plain_zh("a domesticated feline animal").startswith("a domesticated feline"))
-check("长释义截断", len(app._plain_zh("中文" * 100)), 81)
+check("长释义截断", len(app._plain_zh("中文" * 100)), 41)  # 40 字 + 省略号
 
 print("== 单词快速取释义（词形还原兜底） ==")
 hit = app._lookup_zh("study")
@@ -82,11 +82,11 @@ check("未知词返回 None", hit2, None)
 
 print("== 多单词弹窗 ==")
 pop = app._snip_popup((100, 100, 500, 200),
-                      "happy study banana", ["happy", "study", "banana"])
+                      "apple study banana", ["apple", "study", "banana"])
 root.update()
 labels = collect(pop)
-check_true("弹窗包含识别原文", "happy study banana" in labels)
-check_true("弹窗包含第一个词 happy", "happy" in labels)
+check_true("弹窗包含识别原文", "apple study banana" in labels)
+check_true("弹窗包含第一个词 apple", "apple" in labels)
 check_true("弹窗包含第二个词 study", "study" in labels)
 check_true("弹窗包含第三个词 banana", "banana" in labels)
 check_true("复制原文按钮存在", find_button(pop, "复制原文") is not None)
@@ -96,7 +96,7 @@ print("== 复制原文 ==")
 btn = find_button(pop, "复制原文")
 btn.invoke()
 root.update()
-check("点击复制后剪贴板 = 识别原文", root.clipboard_get(), "happy study banana")
+check("点击复制后剪贴板 = 识别原文", root.clipboard_get(), "apple study banana")
 check("复制按钮反馈已复制", btn["text"], "✓ 已复制")
 
 pop.event_generate("<Escape>")
@@ -124,11 +124,13 @@ pop2.event_generate("<Escape>")
 root.update()
 
 print("== 弹窗位置钳制 ==")
-pop3 = app._snip_popup((1380, 860, 1430, 890), "book", ["book"])
+# 用实际屏幕右下角（不硬编码分辨率；本机可能是 2560x1440 等）
+sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+pop3 = app._snip_popup((sw - 60, sh - 40, sw - 10, sh - 10), "book", ["book"])
 root.update()
 check_true("右下角截图时弹窗被钳制在屏幕内",
-           pop3.winfo_x() + pop3.winfo_width() <= 1440
-           and pop3.winfo_y() + pop3.winfo_height() <= 900)
+           pop3.winfo_x() + pop3.winfo_width() <= sw
+           and pop3.winfo_y() + pop3.winfo_height() <= sh)
 pop3.event_generate("<Escape>")
 root.update()
 

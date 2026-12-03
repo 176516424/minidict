@@ -36,9 +36,9 @@ def check_raises(name, exc_type, fn):
 
 import tkinter as tk
 
-import hotkeys as hkmod
-import minidict as md
-from affix import HunspellDict
+from minidict import hotkeys as hkmod
+from minidict import app as md
+from minidict.affix import HunspellDict
 
 root = tk.Tk()
 root.withdraw()
@@ -124,7 +124,7 @@ if sys.platform == "win32":
 
 print("== 截图取词热键链路：隐藏主窗 -> 选区 -> OCR -> 恢复 ==")
 # 注入固定 OCR 结果（不抓真实桌面：真人用机器上屏幕内容不可控，天然不稳定）
-import ocr as _ocrmod
+from minidict import ocr as _ocrmod
 _ocrmod.grab_screen = lambda bbox: "fake-image-bytes"
 _ocrmod.ocr_text = lambda img: "study v./n. study; research"
 root.update()

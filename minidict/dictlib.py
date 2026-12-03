@@ -739,7 +739,7 @@ def load_dict(path: str) -> DictBase:
     if p.endswith(".dic"):
         # Hunspell .dic（带 .aff 词缀规则）走词缀引擎；否则当纯文本词表
         if os.path.exists(os.path.splitext(path)[0] + ".aff"):
-            from affix import HunspellDict
+            from minidict.affix import HunspellDict
             return HunspellDict(path)
         return load_txt(path)
     raise ValueError(f"不支持的词库格式：{os.path.splitext(path)[1]}")

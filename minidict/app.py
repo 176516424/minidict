@@ -13,18 +13,18 @@ import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-from dictlib import (
+from minidict import ROOT
+from minidict.dictlib import (
     SimpleDict, Entry, load_dict, load_csv, MyWords, History,
     normalize, word_forms, file_hash, HAS_CJK,
 )
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ASSETS = os.path.join(HERE, "assets")          # 随程序分发的数据文件
+ASSETS = os.path.join(ROOT, "assets")          # 随程序分发的数据文件
 BUILTIN = os.path.join(ASSETS, "builtin.csv")
-CONFIG = os.path.join(HERE, "dicts.json")
-MYWORDS = os.path.join(HERE, "mywords.json")
-HISTORY = os.path.join(HERE, "history.json")
-HOTKEYS_CFG = os.path.join(HERE, "hotkeys.json")   # 热键用户配置（可改键）
+CONFIG = os.path.join(ROOT, "dicts.json")       # 用户运行时数据，放仓库根
+MYWORDS = os.path.join(ROOT, "mywords.json")
+HISTORY = os.path.join(ROOT, "history.json")
+HOTKEYS_CFG = os.path.join(ROOT, "hotkeys.json")   # 热键用户配置（可改键）
 SEED = os.path.join(ASSETS, "我的生词表.csv")
 
 # 离线发音：Windows SAPI TTS（优先选英文语音；零第三方依赖）
@@ -326,7 +326,7 @@ class MiniDictApp:
     def _setup_hotkeys(self):
         """应用内快捷键（全平台）+ 全局热键（Windows，零依赖 ctypes）。
         热键来自 hotkeys.json 用户配置（默认 snip=F4、show=Ctrl+O）。"""
-        import hotkeys as hkmod
+        from minidict import hotkeys as hkmod
         self._pre_snip_visible = True
         self.hotkeys = None
         self._hk_seqs: list[str] = []          # 已注册的应用内 bind 序列，便于重绑
@@ -338,7 +338,7 @@ class MiniDictApp:
         self.root.bind_all("<Control-F>", lambda e: (self._focus_entry(), "break")[1])
 
     def _load_hk_config(self) -> dict:
-        import hotkeys as hkmod
+        from minidict import hotkeys as hkmod
         cfg = dict(hkmod.DEFAULT_CONFIG)
         try:
             with open(HOTKEYS_CFG, "r", encoding="utf-8") as f:
@@ -356,7 +356,7 @@ class MiniDictApp:
 
     def _apply_hotkeys(self, start_poll: bool = False):
         """按 _hk_config 应用热键：重绑应用内按键 + 重注册全局热键。"""
-        import hotkeys as hkmod
+        from minidict import hotkeys as hkmod
         # 解除旧的应用内绑定
         for seq in self._hk_seqs:
             for w in (self.root, self.entry):
@@ -391,7 +391,7 @@ class MiniDictApp:
     # ---------- 快捷键设置对话框 ----------
 
     def _open_hotkey_cfg(self):
-        import hotkeys as hkmod
+        from minidict import hotkeys as hkmod
         win = tk.Toplevel(self.root)
         win.title("快捷键设置")
         win.resizable(False, False)
@@ -420,7 +420,7 @@ class MiniDictApp:
         win.grab_set()
 
     def _reset_hotkeys(self, rows, win):
-        import hotkeys as hkmod
+        from minidict import hotkeys as hkmod
         self._hk_config = dict(hkmod.DEFAULT_CONFIG)
         self._save_hk_config()
         self._apply_hotkeys()
@@ -457,7 +457,7 @@ class MiniDictApp:
                 lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
                 return "break"
             spec = "+".join(mods + [key])
-            import hotkeys as hkmod
+            from minidict import hotkeys as hkmod
             try:
                 hkmod.parse_combo(spec)
             except hkmod.HotkeyError as ex:
@@ -480,7 +480,7 @@ class MiniDictApp:
 
     def _apply_new_hotkey(self, action: str, spec: str, lbl, old, win):
         """保存新热键并重注册；全局注册失败（被占用）时回退旧值。"""
-        import hotkeys as hkmod
+        from minidict import hotkeys as hkmod
         self._hk_config[action] = spec
         self._save_hk_config()
         self._apply_hotkeys()
@@ -499,7 +499,7 @@ class MiniDictApp:
 
     def _update_hotkey_hint(self):
         """按当前配置刷新状态栏热键提示。"""
-        import hotkeys as hkmod
+        from minidict import hotkeys as hkmod
         if self.hotkeys is not None and self.hotkeys.available:
             self.status.config(
                 text=hkmod.status_hint(hkmod.build_bindings(self._hk_config)) + "　",
@@ -725,7 +725,7 @@ class MiniDictApp:
     def _snip_capture(self):
         """入口：全屏遮罩选区 -> 抓图 -> 离线 OCR -> 进查词管线。
         截图前隐藏主窗（对标欧路 DICT/HideMainWindowOnSnipCapture），防止截到词典自身。"""
-        import ocr as ocrmod
+        from minidict import ocr as ocrmod
         self._pre_snip_visible = self.root.state() != "withdrawn"
         self.root.withdraw()
         self.root.update()
@@ -836,7 +836,7 @@ class MiniDictApp:
         ov.bind("<Escape>", _cancel)
 
     def _snip_ocr(self, bbox, img=None):
-        import ocr as ocrmod
+        from minidict import ocr as ocrmod
         try:
             if img is None:
                 img = ocrmod.grab_screen(bbox)
@@ -878,16 +878,25 @@ class MiniDictApp:
     @staticmethod
     def _plain_zh(definition: str) -> str:
         """抽取词条释义里的中文释义段（弹窗用）。
-        Oxford 行式释义：优先取纯中文 run；无中文再退英文（词边界截断，不切半词）。"""
-        t = re.sub(r"/[^/\n]{1,60}/", " ", definition)      # 去音标 /ˈriːəli/
+        Oxford 行式释义：优先取纯中文 run，保留词性前缀（n. / v./n. 等）；
+        无中文再退英文（词边界截断，不切半词）。"""
+        t = re.sub(r"<[^>]+>", " ", definition)             # 剥 HTML 标签（MDX 转 CSV 常见）
+        t = re.sub(r"/[^/\n]{1,60}/", " ", t)               # 去音标 /ˈriːəli/
         t = re.sub(r"\b(NAmE|BrE)\b", " ", t)
+        first_cjk = re.search(r"[\u4e00-\u9fff]", t)
+        prefix = ""
+        if first_cjk:
+            head = t[: first_cjk.start()].strip()
+            # 词性缩写恒含句点（n. / v./n. / adj.），据此排除 See 等普通英文词
+            if head and len(head) <= 12 and "." in head and re.fullmatch(r"[A-Za-z./&\s]+", head):
+                prefix = head + " "
         runs: list[str] = []
         for m in re.findall(r"[\u4e00-\u9fff][\u4e00-\u9fff、，；。！？·（）()]*", t):
             seg = m.rstrip("、，；。！？·")
             if len(seg) >= 2 and seg not in runs:
                 runs.append(seg)
         if runs:
-            out = "；".join(runs[:3])                           # 只取前几段（后面是例句译文）
+            out = prefix + "；".join(runs[:3])                  # 只取前几段（后面是例句译文）
             if len(out) > 40:                                # 优先在分号处截断
                 cut = out[:40]
                 i = cut.rfind("；")
@@ -1358,12 +1367,12 @@ class MiniDictApp:
 def main():
     root = tk.Tk()
     app = MiniDictApp(root)
-    # 命令行查词：python minidict.py [word]
+    # 命令行查词：python -m minidict [word]
     if len(sys.argv) > 1 and sys.argv[1].strip():
         app.var.set(sys.argv[1].strip())
         root.after(200, app._do_search)
     # 快捷键提示（全局热键仅在 Windows 生效；应用内快捷键全平台有效）
-    import hotkeys as hkmod
+    from minidict import hotkeys as hkmod
     hint = hkmod.status_hint(hkmod.build_bindings(app._hk_config))
     if app.hotkeys is not None and app.hotkeys.available:
         app.status.config(text=hint + "　", foreground="#1a5fb4")

@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import ocr as ocrmod  # noqa: E402
+from minidict import ocr as ocrmod  # noqa: E402
 
 if not ocrmod.is_available():
     print("[跳过] 未安装 rapidocr-onnxruntime")
@@ -21,8 +21,8 @@ if not os.environ.get("DISPLAY"):
 
 import tkinter as tk  # noqa: E402
 
-import minidict as md  # noqa: E402
-from affix import HunspellDict  # noqa: E402
+from minidict import app as md  # noqa: E402
+from minidict.affix import HunspellDict  # noqa: E402
 
 PASS = 0
 FAIL = 0

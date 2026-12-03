@@ -24,15 +24,18 @@ import sys
 import tempfile
 import zipfile
 
+from minidict import ROOT
+
 _engine = None          # 懒加载单例（借鉴欧路 DicLibs::deferLoadLib）
 _ready: bool | None = None
 
-_WHEELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor", "wheels")
+# vendor/ 在仓库根，与包目录同级（见 minidict/__init__.py 的 ROOT）
+_WHEELS_DIR = os.path.join(ROOT, "vendor", "wheels")
 
 
 def _platform_cache_dir() -> str:
     """解压目标目录：优先项目内 vendor/runtime，只读环境回退用户缓存目录。"""
-    preferred = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor", "runtime")
+    preferred = os.path.join(ROOT, "vendor", "runtime")
     if _writable(preferred):
         return preferred
     if os.name == "nt":

@@ -19,8 +19,8 @@ if not os.environ.get("DISPLAY"):
 
 import tkinter as tk  # noqa: E402
 
-import minidict as md  # noqa: E402
-from affix import HunspellDict  # noqa: E402
+from minidict import app as md  # noqa: E402
+from minidict.affix import HunspellDict  # noqa: E402
 
 PASS = 0
 FAIL = 0

@@ -13,8 +13,8 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from affix import AffixMgr, HunspellDict, load_affix_engine  # noqa: E402
-from dictlib import load_dict, word_forms  # noqa: E402
+from minidict.affix import AffixMgr, HunspellDict, load_affix_engine  # noqa: E402
+from minidict.dictlib import load_dict, word_forms  # noqa: E402
 
 PASS = 0
 FAIL = 0
