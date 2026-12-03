@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from minidict.dictlib import SimpleDict, Entry  # noqa: E402
+from minidict.dictlib import SimpleDict, Entry, MdxDict  # noqa: E402
 
 PASS = 0
 FAIL = 0
@@ -56,6 +56,18 @@ print("== 边界 ==")
 check("无中文查询返回空", d.search_zh("hello"), [])
 check_true("子串片段走兜底（查「缺」命中「缺乏」）",
            "non-" in [w for w, _ in d.search_zh("缺")])
+
+print("== MDX 共享记录偏移 ==")
+class _MdxStub:
+    _rec_blocks = [(0, 50, 0, 1000)]
+    def __init__(self, starts):
+        self._starts = starts
+    def _build_record_map(self):
+        pass
+
+check("相邻重复偏移取下一个更大偏移", MdxDict._end_for(_MdxStub([100, 100, 200]), 100), 200)
+check("唯一偏移取下一个偏移", MdxDict._end_for(_MdxStub([100, 200]), 100), 200)
+check("最后一条记录返回记录区末尾", MdxDict._end_for(_MdxStub([100]), 100), 1000)
 
 print(f"\n结果：{PASS} 通过, {FAIL} 失败")
 sys.exit(1 if FAIL else 0)

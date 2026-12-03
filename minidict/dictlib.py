@@ -101,6 +101,10 @@ class DictBase:
     def lookup(self, word: str) -> list[Entry]:
         raise NotImplementedError
 
+    def close(self) -> None:
+        """释放底层资源（文件句柄等）；幂等，默认空实现，子类按需覆盖。"""
+        return None
+
     def prefix(self, word: str, limit: int = 20) -> list[str]:
         return []
 
@@ -406,6 +410,18 @@ class StarDict(DictBase):
         return fuzzy.best_matches(normalize(word), self._keys, limit=limit,
                                   tokenwise=" " in word)
 
+    def close(self) -> None:
+        """关闭 .dict[.dz] 数据句柄；幂等，重复调用安全。"""
+        fh = getattr(self, "_dict_fh", None)
+        if fh is not None and not fh.closed:
+            fh.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
     def __len__(self) -> int:
         return len(self._keys)
 
@@ -580,13 +596,10 @@ class MdxDict(DictBase):
     def _read_record(self, start: int, end: int) -> str:
         self._build_record_map()
         # 定位块
-        lo, hi, pos = 0, len(self._rec_blocks), None
-        for bi, (foff, comp, dstart, dlen) in enumerate(self._rec_blocks):
-            if dstart <= start < dstart + dlen:
-                pos = bi
-                break
-        if pos is None:
+        bi = bisect.bisect_right(self._rec_blocks, start, key=lambda b: b[2]) - 1
+        if bi < 0 or not (start < self._rec_blocks[bi][2] + self._rec_blocks[bi][3]):
             return ""
+        pos = bi
         foff, comp, dstart, dlen = self._rec_blocks[pos]
         if pos not in self._block_cache:
             self._fh.seek(foff)
@@ -598,13 +611,6 @@ class MdxDict(DictBase):
         data = self._block_cache[pos]
         text = data[start - dstart:min(end - dstart, dlen)].decode(self._enc, errors="replace")
         return _mdx_html_to_text(text.strip("\x00").strip())
-
-    def _entry_end(self, i: int) -> int:
-        """词 i 的记录结束偏移 = 下一个词的起始偏移；块边界由 _read_record 截断兜底。"""
-        if i + 1 < len(self._starts):
-            return self._starts[i + 1]
-        self._build_record_map()
-        return self._rec_blocks[-1][2] + self._rec_blocks[-1][3]
 
     # ----- 统一接口 -----
     def lookup(self, word: str, _depth: int = 0) -> list[Entry]:
@@ -628,9 +634,9 @@ class MdxDict(DictBase):
     def _end_for(self, start: int) -> int:
         # 同一记录偏移可能对应多词（同词多块）；取紧随其后且大于 start 的最小偏移
         import bisect as _b
-        idx = _b.bisect_left(self._starts, start)
-        if idx + 1 < len(self._starts) and self._starts[idx] == start:
-            return self._starts[idx + 1]
+        idx = _b.bisect_right(self._starts, start)
+        if idx < len(self._starts):
+            return self._starts[idx]
         self._build_record_map()
         return self._rec_blocks[-1][2] + self._rec_blocks[-1][3]
 
@@ -694,8 +700,63 @@ class MdxDict(DictBase):
     def _word_of(self, start: int) -> str:
         return self._start_word.get(start, "")
 
+    def close(self) -> None:
+        """关闭 .mdx 文件句柄；幂等，重复调用安全。"""
+        fh = getattr(self, "_fh", None)
+        if fh is not None and not fh.closed:
+            fh.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
     def __len__(self) -> int:
         return self._num_entries
+
+
+# ---------- JSON 持久化辅助（原子写 + 损坏恢复） ----------
+
+def _atomic_save_json(path: str, data, indent: int) -> None:
+    """先写同目录 .tmp 文件，再 os.replace 原子替换正式文件。
+
+    写入失败时清理临时文件，绝不留下半截的正式文件。
+    """
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=indent)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+        raise
+
+
+def _load_json_list(path: str) -> list:
+    """读 JSON 列表；文件不存在或内容损坏时返回空列表。
+
+    解析失败（或内容非列表）视为损坏：原文件改名为 .corrupt-<时间戳> 保留，
+    改名失败也静默；内存保持空，下次 _save 会重建。
+    """
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return data
+    except Exception:
+        pass
+    try:
+        os.replace(path, "%s.corrupt-%d" % (path, int(time.time() * 1000)))
+    except Exception:
+        pass
+    return []
 
 
 # ---------- 查词历史（借鉴欧路 CustomizeSQL 历史，轻量 JSON 版） ----------
@@ -710,19 +771,11 @@ class History:
         self._load()
 
     def _load(self):
-        if not os.path.exists(self.path):
-            return
-        try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, list):
-                self._items = [x for x in data if isinstance(x, dict) and x.get("word")]
-        except Exception:
-            pass
+        self._items = [x for x in _load_json_list(self.path)
+                       if isinstance(x, dict) and x.get("word")]
 
     def _save(self):
-        with open(self.path, "w", encoding="utf-8") as f:
-            json.dump(self._items, f, ensure_ascii=False, indent=1)
+        _atomic_save_json(self.path, self._items, 1)
 
     def add(self, word: str):
         word = word.strip()
@@ -757,19 +810,10 @@ class MyWords:
         self._load()
 
     def _load(self):
-        if not os.path.exists(self.path):
-            return
-        try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, list):
-                self._words = [str(w) for w in data]
-        except Exception:
-            pass
+        self._words = [str(w) for w in _load_json_list(self.path)]
 
     def _save(self):
-        with open(self.path, "w", encoding="utf-8") as f:
-            json.dump(self._words, f, ensure_ascii=False, indent=2)
+        _atomic_save_json(self.path, self._words, 2)
 
     def all(self) -> list:
         """按加入顺序返回全部单词（已去重）。"""
