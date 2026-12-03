@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -99,6 +100,9 @@ class MiniDictApp:
         self.root.title("MiniDict — 最小词典")
         self.root.geometry("720x560")
         self.root.minsize(560, 420)
+        # 回调异常兜底：pythonw 无控制台，按钮/热键里抛的异常默认无声消失
+        # （主窗若已 withdraw 还会表现成「程序退出」）。改为落盘到日志。
+        root.report_callback_exception = self._report_callback_exception
 
         self.dicts: list = []
         self._metas: list[dict] = []  # [{"path", "enabled"}]，与 self.dicts 一一对应
@@ -113,6 +117,16 @@ class MiniDictApp:
 
         self._build_ui()
         self.entry.focus_set()
+
+    def _report_callback_exception(self, exc, val, tb):
+        """Tk 回调异常兜底：完整堆栈落盘；主窗若已隐藏则拉回，避免「假退出」。"""
+        from minidict import sniplog
+        sniplog.dump("".join(traceback.format_exception(exc, val, tb)))
+        try:
+            if self.root.state() == "withdrawn":
+                self.root.deiconify()
+        except Exception:
+            pass
 
     # ---------- 词库管理 ----------
     def _read_saved_metas(self) -> list[tuple[str, bool]]:
@@ -1078,10 +1092,17 @@ class MiniDictApp:
         """入口：全屏遮罩选区 -> 抓图 -> 离线 OCR -> 进查词管线。
         截图前隐藏主窗（对标欧路 DICT/HideMainWindowOnSnipCapture），防止截到词典自身。"""
         from minidict import ocr as ocrmod
+        from minidict import sniplog
+        self._snip_run = sniplog.begin()
+        sniplog.log("capture_enter", mainwin_visible=self.root.state() != "withdrawn")
         self._pre_snip_visible = self.root.state() != "withdrawn"
         self.root.withdraw()
         self.root.update()
-        if not ocrmod.ensure_runtime():
+        t0 = time.perf_counter()
+        ok = ocrmod.ensure_runtime()
+        sniplog.log("runtime", ok=ok, first_load=f"{time.perf_counter() - t0:.3f}s")
+        if not ok:
+            sniplog.end("runtime unavailable")
             self._restore_after_snip()
             self.msg.config(
                 text="OCR 运行库不可用：需 Windows Python 3.11–3.13，或 pip install rapidocr-onnxruntime pillow",
@@ -1091,8 +1112,11 @@ class MiniDictApp:
         # 先拍全屏快照：遮罩显示"冻结的屏幕"而非黑底（对标主流截图工具）
         try:
             self._snip_screen_img = ocrmod.grab_screen(None)
-        except Exception:
+            sniplog.log("snapshot_ok",
+                        size=f"{self._snip_screen_img.width}x{self._snip_screen_img.height}")
+        except Exception as e:
             self._snip_screen_img = None
+            sniplog.error("snapshot_fail", exc=e)
         self._snip_overlay()
 
     @staticmethod
@@ -1112,10 +1136,17 @@ class MiniDictApp:
         return 0, 0, 0, 0
 
     def _snip_overlay(self):
+        from minidict import sniplog
         vx, vy, vw, vh = self._virtual_screen()
         if vw <= 0 or vh <= 0:
             vx, vy = 0, 0
             vw, vh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        # DPI 缩放：1 英寸对应的像素数 / 96（100% 缩放时 = 1.0）
+        try:
+            dpi_scale = round(self.root.winfo_fpixels("1i") / 96, 3)
+        except Exception:
+            dpi_scale = 1.0
+        sniplog.log("overlay", virtual=f"({vx},{vy}) {vw}x{vh}", dpi_scale=dpi_scale)
         ov = tk.Toplevel(self.root)
         ov.wm_overrideredirect(True)
         ov.wm_geometry(f"{vw}x{vh}+{vx}+{vy}")   # 覆盖全部显示器（负坐标也能铺到左侧屏）
@@ -1124,11 +1155,21 @@ class MiniDictApp:
         state = {"x0": 0, "y0": 0, "rect": None}
         # 背景：全屏快照（PIL Image，覆盖虚拟桌面）；抓图失败则退化为半透明遮罩
         img = getattr(self, "_snip_screen_img", None)
+        bg_ok = False
         if img is not None and hasattr(img, "resize"):
-            from PIL import ImageTk
-            state["bg"] = ImageTk.PhotoImage(img.resize((vw, vh)))  # 引用防 GC
-            cv.create_image(0, 0, image=state["bg"], anchor="nw")
-        else:
+            try:
+                from PIL import Image, ImageTk   # Image: LANCZOS 常量所在模块
+                # LANCZOS 高质量降采样：默认 BICUBIC 缩 1.5x 后文字边缘发糊，
+                # 配合 Windows 回拉伸整体观感"变模糊"；LANCZOS 明显更锐
+                # （7680x2160 -> 5120x1440 实测 0.22s，不构成卡顿）
+                state["bg"] = ImageTk.PhotoImage(
+                    img.resize((vw, vh), Image.LANCZOS))  # 引用防 GC
+                cv.create_image(0, 0, image=state["bg"], anchor="nw")
+                bg_ok = True
+            except Exception:
+                pass
+        if not bg_ok:
+            # 背景图生成失败绝不能留死黑屏：降级半透明遮罩（Esc 已在下方绑定）
             self._snip_screen_img = None
             try:
                 ov.attributes("-alpha", 0.35)
@@ -1156,7 +1197,9 @@ class MiniDictApp:
             ov.destroy()
             self.root.unbind_all("<Escape>")
             bbox = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+            sniplog.log("select", canvas_bbox=bbox)
             if bbox[2] - bbox[0] < 4 or bbox[3] - bbox[1] < 4:
+                sniplog.end("selection too small")
                 self.msg.config(text="", foreground="#555555")
                 return
             img = getattr(self, "_snip_screen_img", None)
@@ -1164,13 +1207,19 @@ class MiniDictApp:
                 # 画布坐标 -> 快照坐标：快照覆盖整个虚拟桌面，线性映射（兼容高 DPI 与多屏）
                 sx = img.width / vw
                 sy = img.height / vh
-                crop = img.crop((int(bbox[0] * sx), int(bbox[1] * sy),
-                                 int(bbox[2] * sx), int(bbox[3] * sy)))
+                crop_box = (int(bbox[0] * sx), int(bbox[1] * sy),
+                            int(bbox[2] * sx), int(bbox[3] * sy))
+                sniplog.log("crop_from_snapshot",
+                            scale=f"sx={sx:.4f},sy={sy:.4f}", crop_box=crop_box)
+                crop = img.crop(crop_box)
                 self._snip_screen_img = None
                 bbox_screen = (bbox[0] + vx, bbox[1] + vy, bbox[2] + vx, bbox[3] + vy)
+                sniplog.log("ocr_scheduled", screen_bbox=bbox_screen, delay_ms=100)
                 self.root.after(100, lambda: self._snip_ocr(bbox_screen, crop))
             else:
                 bbox_screen = (bbox[0] + vx, bbox[1] + vy, bbox[2] + vx, bbox[3] + vy)
+                sniplog.log("regrab_scheduled", screen_bbox=bbox_screen, delay_ms=150,
+                            reason="no snapshot, re-grab after overlay closes")
                 self.root.after(150, lambda: self._snip_ocr(bbox_screen))  # 等遮罩消失再抓屏
 
         cv.bind("<ButtonPress-1>", on_press)
@@ -1181,6 +1230,7 @@ class MiniDictApp:
             ov.destroy()
             self.root.unbind_all("<Escape>")
             self._snip_screen_img = None
+            sniplog.end("cancelled")
             self._restore_after_snip()
             self.msg.config(text="", foreground="#555555")
         # bind_all：无论焦点在哪（含遮罩外的窗口），Esc 都能取消遮罩
@@ -1189,6 +1239,8 @@ class MiniDictApp:
 
     def _snip_ocr(self, bbox, img=None):
         from minidict import ocr as ocrmod
+        from minidict import sniplog
+        sniplog.log("ocr_begin", has_prefetched=img is not None)
         busy = None
         if bbox:
             # 识别期间的「正在识别…」浮窗（贴选区中心），避免空白假死
@@ -1212,6 +1264,8 @@ class MiniDictApp:
                 img = ocrmod.grab_screen(bbox)
             text = ocrmod.ocr_text(img)
         except Exception as e:
+            sniplog.error("ocr_fail", exc=e)
+            sniplog.end("ocr error")
             self._restore_after_snip()
             self.msg.config(text=f"识别失败：{e}", foreground="#c01c28")
             return
@@ -1219,6 +1273,7 @@ class MiniDictApp:
             if busy is not None and busy.winfo_exists():
                 busy.destroy()
         if not text:
+            sniplog.end("no text")
             self._restore_after_snip()
             self.msg.config(text="未识别出文字", foreground="#c01c28")
             return
@@ -1226,23 +1281,34 @@ class MiniDictApp:
         import re as _re
         tokens = _re.findall(r"[A-Za-z][A-Za-z'-]*", text)
         if HAS_CJK.search(text):
+            mode = "cjk"
             query = text
         elif len(tokens) >= 3:
+            mode = "sentence"
+            query = ""
+        else:
+            mode = "word"
+            query = tokens[0] if tokens else ""
+        sniplog.log("decision", mode=mode, n_tokens=len(tokens), tokens=tokens,
+                    query=query, raw=text)
+        if mode == "sentence":
+            sniplog.end("sentence view")
             self._restore_after_snip()
             self.msg.config(text=f"识别到句子：{text[:40]}", foreground="#555555")
             self._show_sentence(text, tokens)
             self._snip_popup(bbox, text, tokens)
             return
-        else:
-            query = tokens[0] if tokens else ""
         if not query:
+            sniplog.end("no token")
             self._restore_after_snip()
             self.msg.config(text=f"识别到：{text[:40]}", foreground="#555555")
             return
         self.msg.config(text=f"识别到：{text[:40]}", foreground="#555555")
-        self.var.set(query)
-        self._do_search()
+        # 输入框完整回填识别原文；查询对象仍是首词（单词/短语模式）
+        self.var.set(text)
+        self._render_results(query, record=True)
         self._restore_after_snip()
+        sniplog.end("done")
         # 取词弹窗：框选位置原地显示识别原文 + 各词中文释义（对标欧路 CaptureGrabWnd::nativeShow）
         self._snip_popup(bbox, text, tokens)
 
@@ -1517,15 +1583,23 @@ class MiniDictApp:
         tk.Label(foot, text="Esc 关闭", bg="#ffffff", fg="#999999",
                  font=("Segoe UI", 9)).pack(side="right")
 
-        # 定位：框选区域下方；放不下则上方；水平钳制在屏幕内
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
+        # 定位：框选区域下方；放不下则上方；按选区所在屏幕钳制在屏内
+        # （选区在主屏 → 钳到主屏；在副屏 → 钳到整个虚拟屏，
+        #   避免双屏下弹窗被拉离副屏选区或伸出虚拟屏外）
+        vx, vy, vw, vh = self._virtual_screen()
+        mw = self.root.winfo_screenwidth()
+        mh = self.root.winfo_screenheight()
         pop.update_idletasks()
         pw, ph = pop.winfo_reqwidth(), pop.winfo_reqheight()
-        x = max(4, min(bbox[0], sw - pw - 4))
+        cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
+        if 0 <= cx < mw and 0 <= cy < mh:      # 主屏选区
+            bx, by, bw, bh = 0, 0, mw, mh
+        else:                                   # 副屏选区
+            bx, by, bw, bh = vx, vy, vw, vh
+        x = max(bx + 4, min(bbox[0], bx + bw - pw - 4))
         y = bbox[3] + 8
-        if y + ph > sh - 4:
-            y = max(4, bbox[1] - ph - 8)
+        if y + ph > by + bh - 4:
+            y = max(by + 4, bbox[1] - ph - 8)
         pop.wm_geometry(f"+{x}+{y}")
         pop.deiconify()
 
@@ -1718,6 +1792,11 @@ class MiniDictApp:
 
         if clear:
             self.text.delete("1.0", "end")
+            # 从句视图点词进来：顶部给返回链接（渲染后即消费，防残留）
+            back = getattr(self, "_back_to_sent", None)
+            self._back_to_sent = None
+            if back:
+                self._render_back_link()
         if not results:
             self.current_word = ""
             self._update_star()
@@ -1809,9 +1888,29 @@ class MiniDictApp:
                 self.text.insert("end", "\n")
 
     def _goto_word(self, word: str):
+        # 从句视图点词进入详情：记住原句上下文，详情顶部给「← 返回整句」
+        self._back_to_sent = getattr(self, "_sent_ctx", None)
         self.var.set(word)
         self.entry.focus_set()
         self._do_search()
+
+    def _render_back_link(self):
+        """详情页顶部的返回链接：回退到点词前的整句查询。"""
+        self.text.tag_config("back_sent", foreground="#1a5fb4",
+                             font=("Segoe UI", 10, "underline"))
+        self.text.insert("end", "← 返回整句", "back_sent")
+        self.text.tag_bind("back_sent", "<Button-1>",
+                           lambda e: self._back_to_sentence())
+        self.text.tag_bind("back_sent", "<Enter>",
+                           lambda e: self.text.config(cursor="hand2"))
+        self.text.tag_bind("back_sent", "<Leave>",
+                           lambda e: self.text.config(cursor=""))
+        self.text.insert("end", "\n\n", "def")
+
+    def _back_to_sentence(self):
+        ctx = getattr(self, "_sent_ctx", None)
+        if ctx:
+            self._show_sentence(ctx[0], ctx[1])
 
     # ---------- 组装查询：整句不是词条时，按词组+单词分行组装 ----------
     # 借鉴截图整句路径的词组优先策略，但用于输入框：
@@ -1945,6 +2044,8 @@ class MiniDictApp:
         - 注释行按原句位置排序并编号；
         - 虚词/未命中词在覆盖行里交代；
         - 底部并列可选整句译文层。"""
+        # 记录句上下文：句内点词进详情后，详情页可「← 返回整句」回退
+        self._sent_ctx = (text, tokens)
         n = len(tokens)
         self.text.insert("end", f"〔{label} · {n} 词〕\n", "dict")
         # 标题：逐 token 上色——词组橙高亮、虚词灰、实词按词性着色（可点击）：
@@ -2115,12 +2216,10 @@ class MiniDictApp:
         self.text.delete("1.0", "end")
         if rows:
             # 历史/收藏行为与输入框一致：收藏对象优先首个词组行，
-            # 历史记原句；输入框回填首个词组（无词组行用首个实词）。
+            # 历史记原句；输入框回填完整识别原文（查询/收藏对象另算）。
             self.current_word = self._assembly_current_word(rows, text)
             self._update_star()
-            self.var.set(self.current_word if self.current_word != text else
-                         next((t for t in tokens
-                               if t.lower() not in STOPWORDS), text))
+            self.var.set(text)
             self.history.add(text)
             kind = self._query_kind(text)
             if kind == "sentence":
@@ -2153,7 +2252,7 @@ class MiniDictApp:
                 self.text.insert("end", "  ", "def")
         self.text.insert("end", "\n\n", "def")
         if auto:
-            self.var.set(auto)
+            self.var.set(text)          # 输入框显示完整原句
             self._render_results(auto, record=True, clear=False)
 
     # ---------- 离线整句译文层（可选 · 异步，任务 B） ----------
