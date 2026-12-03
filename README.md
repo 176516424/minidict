@@ -25,10 +25,17 @@ python -m minidict word       # 启动并直接查 word
 - **查询归一化**：大小写与重音无关（`APPLE` / `Café` 与 `apple` / `cafe` 命中一致）
 - **词形还原**：查 `running` / `studies` / `knives` 自动还原到 `run` / `study` / `wolf`
 - **通配符**：`app*`、`*tion`、`c?t`
-- **拼写建议**：查不到时按编辑距离给出近似词（`dctionary` → `dictionary`）
-- **中文反查**：输入「词典」「机缘」等中文，从双解词库的反向索引中列出对应英文词头，点击即查
+- **拼写建议**：查不到时按相似度给出近似词（`dctionary` → `dictionary`）；
+  装了 RapidFuzz（可选）时走 C++ 加速且多词查询按词集合计分，
+  `please on hold` 不会再近出 `leasehold` 这类整串外形误导
+- **中文反查**：输入「词典」「机缘」等中文，从双解词库的反向索引中列出对应英文词头，
+  主释义命中排前、例句译文噪声沉底，点击即查
 - **词组识别**：多词查询与截图整句自动匹配词组词条（`feel like` 命中 Oxford
   `feel like sth` 词条，容忍 sth/sb 占位符尾巴）
+- **组合查询**：输入整句（如 `please on hold`）不是词条时，按「最长已有词组 +
+  剩余实词」分行组装——词组行带多义项短释义（`on hold`：推迟；中断 / 电话接通后
+  等某人接电话），单词行带各自释义；明确标注这是组装推断而非现成释义，
+  点击任意一行查看完整词条
 - **查词历史**：追加式 JSON，底部「历史」窗口可回查/清空
 
 释义排版：义项编号高亮加粗、例句绿色 ◆ 标记并缩进、中文译文灰色独立行、
@@ -105,6 +112,11 @@ SYN/OPP 标签着色、悬挂缩进 + 行距。
 
 ### 离线发音
 
+查词功能里两处用到模糊串匹配（拼写建议、多词查询去垃圾建议）：引入
+[RapidFuzz](https://github.com/rapidfuzz/RapidFuzz)（MIT，C++ 实现）作为
+**可选加速**——`pip install rapidfuzz` 后走 C++ 评分且多词查询按词集合计分
+（`token_set_ratio`）；未安装时自动回退 `difflib`，功能可用只是慢且无 token 感知。
+
 查词后点「🔊 发音」朗读当前单词。使用 Windows 自带 SAPI TTS
 （优先英文语音，如 Microsoft Zira），**完全离线**，零依赖。
 
@@ -154,6 +166,7 @@ minidict/                      # 仓库根
 │   ├── app.py                 #   主程序：Tkinter 界面 + 截图取词 + 句子模式 + TTS 发音
 │   ├── dictlib.py             #   查词引擎：词库加载 / 归一化 / 中文反查 / MDX·StarDict / 历史·生词
 │   ├── affix.py               #   Hunspell 词缀引擎（词形还原 / 词族）
+│   ├── fuzzy.py               #   模糊匹配层（RapidFuzz 可选加速，difflib 回退）
 │   ├── hotkeys.py             #   全局热键（F4 截图取词，Windows）
 │   └── ocr.py                 #   离线 OCR（RapidOCR，vendor wheels 零安装）
 ├── minidict.cmd               # Windows 双击启动器（pythonw -m minidict）

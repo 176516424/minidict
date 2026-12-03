@@ -875,11 +875,51 @@ class MiniDictApp:
 
     # ---------- 截图取词弹窗（借鉴欧路 CaptureGrabWnd::nativeShow） ----------
 
-    @staticmethod
-    def _plain_zh(definition: str) -> str:
-        """抽取词条释义里的中文释义段（弹窗用）。
-        Oxford 行式释义：优先取纯中文 run，保留词性前缀（n. / v./n. 等）；
-        无中文再退英文（词边界截断，不切半词）。"""
+    # 短释义用的中文 run：比反向索引的 CJK_RUN 更宽——允许 …、顿号、
+    # 全角括号等出现在 run 内，保证「在…上」「（电话接通后）等某人接电话」
+    # 不被标点拆碎（拆碎后单字 run 被丢，会错抓 HELP 帮助文本）
+    GLOSS_RUN = re.compile(r"[（\u4e00-\u9fff][\u4e00-\u9fff、，；。！？·（）()…]*")
+    # 义项边界：行首/句中的 "1 ★ english…" / " 2 if a person…"（数字后跟英文
+    # 才算；例句译文里 "page 5 第…" 数字后跟中文，不会误切）
+    SENSE_HEAD = re.compile(r"^\d+\s+(?:★\s+)?[A-Za-z('[（]")
+    # 例句行：以英文完整句开头（大写字母开头、句末有句读），其后是例句译文；
+    # 无义项词条遇到该行即停——例句译文不进短释义（n. / v. 等词性行不受影响）
+    EXAMPLE_LINE = re.compile(r"\(?[A-Z][A-Za-z' ,\-]*[.?!…]")
+
+    @classmethod
+    def _clean_gloss_seg(cls, raw: str | None) -> str | None:
+        """清洗短释义段：去义项后的补充说明括号、收尾标点；不可靠返回 None。
+
+        「（覆盖、附着）在…上（意指…一部份）」→「（覆盖、附着）在…上」（去尾括号）
+        「（电话接通后）等某人接电话」原样保留（前导语境括号有价值）。
+        """
+        if not raw:
+            return None
+        seg = raw
+        while seg.endswith("）"):
+            open_i = seg.rfind("（")
+            if open_i <= 0:
+                break
+            stripped = seg[:open_i]
+            if re.search(r"[\u4e00-\u9fff]", stripped):
+                seg = stripped
+            else:
+                break
+        seg = seg.rstrip("、，；。！？·")
+        return seg if len(seg) >= 2 else None    # 单字残段（如被 … 拆碎）不可靠
+
+    @classmethod
+    def _plain_zh(cls, definition: str) -> str:
+        """抽取词条释义里的中文短释义（弹窗/组合查询/取词弹窗共用）。
+
+        规则：
+        - HELP 使用说明行、◆ 例句行、See 重定向行不参与抽取
+        （否则 on 会抽到「在短语动词中的特殊用法见有关动词词条」这类帮助文本）
+        - 有义项编号的词条：每个义项取首个中文段，" / " 分隔——
+        on hold 能同时带上「推迟；中断」和「（电话接通后）等某人接电话」两个义项
+        - 无义项编号：沿用旧行为，取前几个中文段拼接
+        - 无中文退英文（词边界截断，不切半词）
+        """
         t = re.sub(r"<[^>]+>", " ", definition)             # 剥 HTML 标签（MDX 转 CSV 常见）
         t = re.sub(r"/[^/\n]{1,60}/", " ", t)               # 去音标 /ˈriːəli/
         t = re.sub(r"\b(NAmE|BrE)\b", " ", t)
@@ -890,17 +930,59 @@ class MiniDictApp:
             # 词性缩写恒含句点（n. / v./n. / adj.），据此排除 See 等普通英文词
             if head and len(head) <= 12 and "." in head and re.fullmatch(r"[A-Za-z./&\s]+", head):
                 prefix = head + " "
-        runs: list[str] = []
-        for m in re.findall(r"[\u4e00-\u9fff][\u4e00-\u9fff、，；。！？·（）()]*", t):
-            seg = m.rstrip("、，；。！？·")
-            if len(seg) >= 2 and seg not in runs:
-                runs.append(seg)
+
+        # 单行词条（短语词条转换时整条一行）：在中文句后的英文例句处断行，
+        # 使义项/例句各成一行，才能逐行判定
+        if "\n" not in t:
+            t = re.sub(r"(?<=[\u4e00-\u9fff。！？；])\s+(?=[A-Za-z\"'])", "\n", t)
+
+        # 两遍扫描：先判定是否为义项结构（单行短语词条的义项编号在行中部，
+        # 不能只看行首），再按结构取短释义
+        lines_parts: list[tuple[str, list[tuple[bool, str]]]] = []
+        for ln in t.split("\n"):
+            s = ln.strip()
+            if not s or s.startswith("◆") or "HELP" in s:
+                continue
+            if s.startswith("See ") or "See 见词条" in s[:100]:
+                continue
+            parts: list[tuple[bool, str]] = []
+            for part in re.split(r"\s+(?=\d+\s+(?:★\s+)?[A-Za-z('[（])", s):
+                parts.append((bool(cls.SENSE_HEAD.match(part.strip())),
+                              part.strip()))
+            lines_parts.append((s, parts))
+        structured = any(is_s and cls.GLOSS_RUN.search(p)
+                         for _, line in lines_parts for is_s, p in line)
+
+        senses: list[str] = []          # 有义项结构：每义项一个短释义
+        runs_flat: list[str] = []       # 无义项结构：逐行收集，最多 3 段
+        for raw, parts in lines_parts:
+            if not structured:
+                if runs_flat or cls.EXAMPLE_LINE.match(raw):
+                    break               # 例句行开始（或其后），译文不进短释义
+                for _, p in parts:
+                    for m in cls.GLOSS_RUN.finditer(p):
+                        seg = cls._clean_gloss_seg(m.group(0))
+                        if seg and seg not in runs_flat:
+                            runs_flat.append(seg)
+                        if len(runs_flat) >= 3:
+                            break
+                    if len(runs_flat) >= 3:
+                        break
+            else:
+                for is_s, p in parts:
+                    if is_s:
+                        m = cls.GLOSS_RUN.search(p)
+                        seg = cls._clean_gloss_seg(m.group(0) if m else None)
+                        if seg and seg not in senses:
+                            senses.append(seg)
+        runs = senses if structured else runs_flat[:3]
         if runs:
-            out = prefix + "；".join(runs[:3])                  # 只取前几段（后面是例句译文）
-            if len(out) > 40:                                # 优先在分号处截断
+            sep = " / " if structured else "；"
+            out = prefix + sep.join(runs[:3])
+            if len(out) > 40:                                # 优先在分隔处截断
                 cut = out[:40]
-                i = cut.rfind("；")
-                out = (cut[:i] if i > 10 else cut) + "…"
+                i = max(cut.rfind("；"), cut.rfind(" / "))
+                out = (cut[:i].rstrip(" ；/") if i > 10 else cut) + "…"
             return out
         t = re.sub(r"\s+", " ", definition).strip()
         if len(t) > 70:
@@ -910,13 +992,18 @@ class MiniDictApp:
         return t
 
     def _lookup_zh(self, word: str) -> tuple[str, str] | None:
-        """快速取释义：显示词库直查 -> 词形还原兜底。返回 (实际命中的词, 中文释义)。"""
+        """快速取释义：显示词库直查 -> 词形还原兜底 -> 多词走词组词条。返回 (实际命中的词, 中文释义)。"""
         display = [d for d in self._active_dicts() if getattr(d, "_mgr", None) is None]
         for w in word_forms(word):
             for d in display:
                 found = d.lookup(w)
                 if found:
                     return w, self._plain_zh(found[0].definition)
+        if " " in word:     # 多词：直查未命中时走词组匹配（feel like -> feel like sth）
+            for d in display:
+                ents = self._phrase_entries(d, word)
+                if ents:
+                    return word, self._plain_zh(ents[0].definition)
         return None
 
     def _snip_popup(self, bbox, text: str, tokens: list[str]):
@@ -1217,6 +1304,13 @@ class MiniDictApp:
         if not results:
             self.current_word = ""
             self._update_star()
+            # 多词整句落空 → 组装查询：最长已有词组 + 剩余实词，分行展示
+            assembly = None
+            if " " in word and not HAS_CJK.search(word):
+                assembly = self._sentence_assembly(word)
+            if assembly:
+                self._render_assembly(word, assembly)
+                return
             # 中文反查：释义含中文时，去反向索引里找英文词头
             zh_hits = []
             if HAS_CJK.search(word):
@@ -1271,6 +1365,63 @@ class MiniDictApp:
         self.var.set(word)
         self.entry.focus_set()
         self._do_search()
+
+    # ---------- 组装查询：整句不是词条时，按词组+单词分行组装 ----------
+    # 借鉴截图整句路径的词组优先策略，但用于输入框：
+    # 'please on hold' → 命中词组 on hold（推迟/电话等候两义项都带上），
+    # 再补单词 please。明确标注这是组装推断，不是现成释义。
+
+    def _sentence_assembly(self, word: str):
+        """整句查询落空时的组装行：[(词, '词组'|'词', 短释义)]。
+        组装不出任何行返回 None（走通用未找到视图）。"""
+        tokens = re.findall(r"[A-Za-z][A-Za-z'-]*", word)
+        if len(tokens) < 2:
+            return None
+        phrase = self._phrase_query(tokens)     # 3-gram → 2-gram，最长已有词组优先
+        phrase_set = set(phrase.casefold().split()) if phrase else set()
+        rows: list[tuple[str, str, str]] = []
+        if phrase:
+            gloss = ""
+            for d in self._active_dicts():
+                if getattr(d, "_mgr", None) is not None:
+                    continue
+                ents = self._phrase_entries(d, phrase)
+                if ents:
+                    gloss = self._plain_zh(ents[0].definition)
+                    break
+            if gloss:
+                rows.append((phrase, "词组", gloss))
+        seen = phrase_set if phrase else set()
+        for t in tokens:
+            if len(rows) >= 5:
+                break
+            if t.lower() in STOPWORDS or t.casefold() in seen:
+                continue
+            hit = self._lookup_zh(t)
+            if hit:
+                seen.add(hit[0].casefold())
+                rows.append((hit[0], "词", hit[1]))
+        return rows or None
+
+    def _render_assembly(self, word: str, rows):
+        """渲染组装查询：每行一个词组/单词，点击查完整词条。"""
+        self.text.insert("end", "〔组合查询〕\n", "dict")
+        self.text.insert("end", f"{word}\n\n", "word")
+        self.text.insert(
+            "end",
+            f"“{word}” 本身不是词典词条；以下是按词组 + 单词组装的推断"
+            f"（点击任意一行查看完整词条）：\n\n",
+            "dict")
+        for i, (w, kind, gloss) in enumerate(rows):
+            tag = f"asm{i}"
+            self.text.insert("end", f"  {w}", (tag, "word"))
+            if kind == "词组":
+                self.text.insert("end", " 〔词组〕", "dict")
+            self.text.insert("end", f"  —  {gloss}\n", "def")
+            self.text.tag_bind(tag, "<Button-1>", lambda e, ww=w: self._goto_word(ww))
+            self.text.tag_bind(tag, "<Enter>", lambda e: self.text.config(cursor="hand2"))
+            self.text.tag_bind(tag, "<Leave>", lambda e: self.text.config(cursor=""))
+        self.text.insert("end", "\n")
 
     # ---------- 截图整句模式（词组优先 + 逐词可点） ----------
 

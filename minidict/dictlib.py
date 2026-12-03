@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import bisect
 import csv
-import difflib
+from minidict import fuzzy
 import fnmatch
 import gzip
 import hashlib
@@ -159,7 +159,10 @@ class SimpleDict(DictBase):
     def suggest(self, word: str, limit: int = 5) -> list[str]:
         if any(c in word for c in "*?"):
             return []
-        return difflib.get_close_matches(normalize(word), self._keys, n=limit, cutoff=0.72)
+        # RapidFuzz 优先（token_set_ratio 对多词查询按词集合计分，
+        # 'please on hold' 不会再近出 'leasehold'）；未装则回退 difflib
+        return fuzzy.best_matches(normalize(word), self._keys, limit=limit,
+                                  tokenwise=" " in word)
 
     def __len__(self) -> int:
         return sum(len(v) for v in self._data.values())
@@ -364,7 +367,10 @@ class StarDict(DictBase):
     def suggest(self, word: str, limit: int = 5) -> list[str]:
         if any(c in word for c in "*?"):
             return []
-        return difflib.get_close_matches(normalize(word), self._keys, n=limit, cutoff=0.72)
+        # RapidFuzz 优先（token_set_ratio 对多词查询按词集合计分，
+        # 'please on hold' 不会再近出 'leasehold'）；未装则回退 difflib
+        return fuzzy.best_matches(normalize(word), self._keys, limit=limit,
+                                  tokenwise=" " in word)
 
     def __len__(self) -> int:
         return len(self._keys)
@@ -605,7 +611,10 @@ class MdxDict(DictBase):
     def suggest(self, word: str, limit: int = 5) -> list[str]:
         if any(c in word for c in "*?"):
             return []
-        return difflib.get_close_matches(normalize(word), self._keys, n=limit, cutoff=0.72)
+        # RapidFuzz 优先（token_set_ratio 对多词查询按词集合计分，
+        # 'please on hold' 不会再近出 'leasehold'）；未装则回退 difflib
+        return fuzzy.best_matches(normalize(word), self._keys, limit=limit,
+                                  tokenwise=" " in word)
 
     def search_zh(self, query: str, limit: int = 50) -> list[tuple[str, str]]:
         # MDX 词库通常较大，中文反查按需扫描前 5000 词条
