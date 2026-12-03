@@ -14,13 +14,15 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from dictlib import (
-    SimpleDict, Entry, load_dict, load_csv, MyWords, HAS_CJK,
+    SimpleDict, Entry, load_dict, load_csv, MyWords, History,
+    normalize, word_forms, file_hash, HAS_CJK,
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILTIN = os.path.join(HERE, "builtin.csv")
 CONFIG = os.path.join(HERE, "dicts.json")
 MYWORDS = os.path.join(HERE, "mywords.json")
+HISTORY = os.path.join(HERE, "history.json")
 SEED = os.path.join(HERE, "我的生词表.csv")
 
 # 离线发音：Windows SAPI TTS（优先选英文语音；零第三方依赖）
@@ -54,6 +56,8 @@ class MiniDictApp:
 
         self.mywords = MyWords(MYWORDS)
         self._seed_mywords()
+
+        self.history = History(HISTORY)
 
         self.current_word = ""  # 当前查到的词（供收藏）
 
@@ -100,21 +104,27 @@ class MiniDictApp:
             json.dump(self._metas, f, ensure_ascii=False, indent=2)
 
     def _import_path(self, path: str, silent: bool = False, enabled: bool = True) -> bool:
+        # 内容哈希判重（借鉴欧路 DicInfo：按文件 SHA-256 识别，改名/搬家不重复导入）
+        try:
+            fhash = file_hash(path)
+        except OSError as e:
+            if not silent:
+                messagebox.showerror("导入失败", f"{path}\n\n{e}")
+            return False
+        if not hasattr(self, "_hashes"):
+            self._hashes = {}
+        if fhash in self._hashes and not silent:
+            messagebox.showinfo("已存在", f"该词库已导入过（{self._hashes[fhash]}）\n{os.path.basename(path)}")
+            return False
         try:
             d = load_dict(path)
         except Exception as e:
             if not silent:
                 messagebox.showerror("导入失败", f"{path}\n\n{e}")
             return False
-        # 去重：同名同大小不再重复导入
-        key = (os.path.basename(path), os.path.getsize(path))
-        if not hasattr(self, "_seen"):
-            self._seen = set()
-        if key in self._seen:
-            return False
-        self._seen.add(key)
+        self._hashes[fhash] = d.name
         self.dicts.append(d)
-        self._metas.append({"path": path, "enabled": bool(enabled)})
+        self._metas.append({"path": path, "enabled": bool(enabled), "sha256": fhash})
         self._save_paths()
         if not silent:
             messagebox.showinfo("导入成功", f"已导入：{d.name}\n词条数：{len(d)}")
@@ -238,14 +248,23 @@ class MiniDictApp:
         self.var = tk.StringVar()
         self.entry = ttk.Entry(top, textvariable=self.var, font=("Segoe UI", 18))
         self.entry.pack(fill="x", ipady=6)
-        self.entry.bind("<KeyRelease>", lambda e: self._do_search())
-        self.entry.bind("<Return>", lambda e: self._do_search())
+        # 输入联想（借鉴欧路 DicLibs::addNormalizedSuggestionList）
+        self.tip_win = None
+        self.tip_list = None
+        self._tip_items: list[tuple[str, str]] = []  # (显示文本, 选中后填入的词)
+        self.entry.bind("<KeyRelease>", self._on_entry_key)
+        self.entry.bind("<Return>", self._on_entry_return)
+        self.entry.bind("<Up>", lambda e: (self._tip_move(-1), "break")[1])
+        self.entry.bind("<Down>", lambda e: (self._tip_move(1), "break")[1])
+        self.entry.bind("<Escape>", lambda e: self._hide_tips())
+        self.entry.bind("<FocusOut>", lambda e: self.root.after(180, self._hide_tips))
         btnrow = ttk.Frame(top)
         btnrow.pack(anchor="e", pady=(6, 0))
         ttk.Button(btnrow, text="🔊 发音", command=self._speak).pack(side="left")
         self.star_btn = ttk.Button(btnrow, text="☆ 加入我的单词", command=self._toggle_star)
         self.star_btn.pack(side="left", padx=(8, 0))
         ttk.Button(btnrow, text="查词", command=self._do_search).pack(side="left", padx=8)
+        ttk.Button(btnrow, text="📷 截图取词", command=self._snip_capture).pack(side="left")
 
         # 中部：结果
         mid = ttk.Frame(root, padding=(14, 6, 14, 6))
@@ -275,10 +294,62 @@ class MiniDictApp:
         # 底部栏的状态与按钮（bottom 已在顶部创建并固定到底部）
         self.status = ttk.Label(bottom, text="", foreground="#555555")
         self.status.pack(side="left")
-        ttk.Button(bottom, text="我的单词", command=self._open_mywords).pack(side="right")
+        ttk.Button(bottom, text="历史", command=self._open_history).pack(side="right")
+        ttk.Button(bottom, text="我的单词", command=self._open_mywords).pack(side="right", padx=8)
         ttk.Button(bottom, text="词库管理", command=self._open_dictmgr).pack(side="right", padx=8)
         self._refresh_status()
         self._show_welcome()
+
+        # ---------- 快捷键（应用内 + 全局，借鉴欧路 HotkeyEngine） ----------
+        self.hotkeys = None
+        self._setup_hotkeys()
+
+    def _setup_hotkeys(self):
+        """应用内快捷键（全平台）+ 全局热键（Windows，零依赖 ctypes）。"""
+        import hotkeys as hkmod
+        self._pre_snip_visible = True
+        # 应用内：F4 截图取词
+        self.root.bind("<F4>", lambda e: self._snip_capture())
+        self.entry.bind("<F4>", lambda e: self._snip_capture())
+        # 应用内：Ctrl+F 聚焦输入框
+        self.root.bind_all("<Control-f>", lambda e: (self._focus_entry(), "break")[1])
+        self.root.bind_all("<Control-F>", lambda e: (self._focus_entry(), "break")[1])
+        # 全局热键（窗口不在前台也能按）
+        try:
+            self.hotkeys = hkmod.HotkeyManager()
+            if self.hotkeys.available:
+                self.root.after(100, self._poll_hotkeys)
+        except Exception:
+            self.hotkeys = None
+
+    def _poll_hotkeys(self):
+        if self.hotkeys is not None:
+            self.hotkeys.poll(self._on_hotkey)
+        self.root.after(100, self._poll_hotkeys)
+
+    def _on_hotkey(self, action: str):
+        if action == "snip":
+            self._snip_capture()
+        elif action == "show":
+            self._show_main()
+
+    def _show_main(self):
+        """Ctrl+Alt+M：唤起主窗并聚焦输入框（对标欧路「划词/主窗」热键语义）。"""
+        self.root.deiconify()
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(300, lambda: self.root.attributes("-topmost", False))
+        self._focus_entry()
+
+    def _focus_entry(self):
+        self.entry.focus_set()
+        self.entry.select_range(0, "end")
+
+    def _restore_after_snip(self):
+        """截图结束/取消后恢复主窗（对标欧路 showForSnipCapture）。"""
+        if getattr(self, "_pre_snip_visible", True):
+            self.root.deiconify()
+        self._pre_snip_visible = True
 
     def _refresh_status(self):
         total = sum(len(d) for d, m in zip(self.dicts, self._metas) if m.get("enabled", True))
@@ -341,7 +412,8 @@ class MiniDictApp:
             path = filedialog.askopenfilename(
                 title="选择词库文件",
                 filetypes=[
-                    ("词库文件", "*.csv *.tsv *.txt *.json *.ifo *.dic"),
+                    ("词库文件", "*.csv *.tsv *.txt *.json *.ifo *.dic *.mdx"),
+                    ("MDX 词典", "*.mdx"),
                     ("StarDict 索引", "*.idx"),
                     ("所有文件", "*.*"),
                 ],
@@ -353,6 +425,48 @@ class MiniDictApp:
         ttk.Button(btns, text="导入词库…", command=do_import).pack(side="left")
         ttk.Button(btns, text="关闭", command=win.destroy).pack(side="right")
 
+    def _open_history(self):
+        """查词历史窗口：双击或「查这个词」回到主窗口查词。"""
+        win = tk.Toplevel(self.root)
+        win.title("查词历史")
+        win.geometry("460x480")
+        win.transient(self.root)
+        win.grab_set()
+
+        count_label = ttk.Label(win, text=f"最近 {len(self.history)} 条（最多保留 1000 条）", padding=(12, 10, 12, 4))
+        count_label.pack(anchor="w")
+
+        frame = ttk.Frame(win, padding=(12, 0, 12, 0))
+        frame.pack(fill="both", expand=True)
+        lb = tk.Listbox(frame, font=("Segoe UI", 12), activestyle="dotbox")
+        lb.pack(fill="both", expand=True, side="left")
+        sb = ttk.Scrollbar(frame, command=lb.yview)
+        sb.pack(fill="y", side="right")
+        lb.configure(yscrollcommand=sb.set)
+        items = self.history.recent(200)
+        for it in items:
+            lb.insert("end", f"{it['word']}   ({it['time']})")
+
+        def lookup_sel():
+            sel = lb.curselection()
+            if sel:
+                self.var.set(items[sel[0]]["word"])
+                self._do_search()
+                win.destroy()
+
+        def clear_all():
+            if messagebox.askyesno("清空历史", "确定清空全部查词历史？"):
+                self.history.clear()
+                lb.delete(0, "end")
+                count_label.configure(text="最近 0 条（最多保留 1000 条）")
+
+        btns = ttk.Frame(win, padding=(12, 8, 12, 12))
+        btns.pack(fill="x")
+        ttk.Button(btns, text="查这个词", command=lookup_sel).pack(side="left")
+        ttk.Button(btns, text="清空", command=clear_all).pack(side="left", padx=8)
+        ttk.Button(btns, text="关闭", command=win.destroy).pack(side="right")
+        lb.bind("<Double-Button-1>", lambda e: lookup_sel())
+
     def _show_welcome(self):
         self.current_word = ""
         self._update_star()
@@ -360,9 +474,11 @@ class MiniDictApp:
         self.text.insert("1.0", "MiniDict 最小词典\n\n", "word")
         self.text.insert("end", "功能：\n", "def")
         self.text.insert("end", "  1. 查词 —— 输入英文单词查释义；输入中文（如「词典」）可反查英文单词\n", "def")
-        self.text.insert("end", "  2. 发音 —— 点「🔊 发音」离线朗读当前单词\n", "def")
-        self.text.insert("end", "  3. 导入词库 —— 右下角「词库管理」→「导入词库…」\n", "def")
-        self.text.insert("end", "  4. 我的单词 —— 查到词后点「☆ 加入我的单词」收藏\n\n", "def")
+        self.text.insert("end", "  2. 词形还原 —— 查 running 也能找到 run；支持 * ? 通配符（如 app*）\n", "def")
+        self.text.insert("end", "  3. 发音 —— 点「🔊 发音」离线朗读当前单词\n", "def")
+        self.text.insert("end", "  4. 导入词库 —— 「词库管理」→「导入词库…」，支持 CSV/TSV/JSON/TXT/StarDict/MDX\n", "def")
+        self.text.insert("end", "  5. 我的单词 —— 查到词后点「☆ 加入我的单词」收藏\n", "def")
+        self.text.insert("end", "  6. 历史 —— 底部「历史」查看最近查过的词\n\n", "def")
         self.text.insert("end", "内置词库已就绪，直接输入单词即可查词。\n", "dict")
 
     # ---------- 释义渲染 ----------
@@ -414,18 +530,387 @@ class MiniDictApp:
             prev_ex = False
             self.text.insert("end", s + "\n", "def")
 
-    def _do_search(self):
+    # ---------- 截图取词（借鉴欧路 SnipCapture，OCR 用开源 RapidOCR 离线识别） ----------
+
+    def _snip_capture(self):
+        """入口：全屏遮罩选区 -> 抓图 -> 离线 OCR -> 进查词管线。
+        截图前隐藏主窗（对标欧路 DICT/HideMainWindowOnSnipCapture），防止截到词典自身。"""
+        import ocr as ocrmod
+        self._pre_snip_visible = self.root.state() != "withdrawn"
+        self.root.withdraw()
+        self.root.update()
+        if not ocrmod.ensure_runtime():
+            self._restore_after_snip()
+            self.status.config(
+                text="OCR 运行库不可用：需 Windows Python 3.11–3.13，或 pip install rapidocr-onnxruntime pillow",
+                foreground="#c01c28")
+            return
+        self.status.config(text="拖拽框选要识别的区域，Esc 取消", foreground="#b14500")
+        self._snip_overlay()
+
+    def _snip_overlay(self):
+        import ocr as ocrmod
+        ov = tk.Toplevel(self.root)
+        ov.wm_overrideredirect(True)
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        ov.wm_geometry(f"{sw}x{sh}+0+0")
+        cv = tk.Canvas(ov, bg="black", cursor="crosshair", highlightthickness=0)
+        cv.pack(fill="both", expand=True)
+        cv.create_text(sw // 2, 40, text="拖拽框选要识别的区域（Esc 取消）",
+                       fill="#ffffff", font=("Segoe UI", 14))
+        state = {"x0": 0, "y0": 0, "rect": None}
+        ov.lift()
+        ov.focus_force()
+        ov.grab_set()
+
+        def on_press(e):
+            state["x0"], state["y0"] = e.x, e.y
+            state["rect"] = cv.create_rectangle(e.x, e.y, e.x, e.y, outline="#ff3333", width=2)
+
+        def on_move(e):
+            if state["rect"] is not None:
+                cv.coords(state["rect"], state["x0"], state["y0"], e.x, e.y)
+
+        def finish(x1, y1, x2, y2):
+            ov.destroy()
+            bbox = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+            if bbox[2] - bbox[0] < 4 or bbox[3] - bbox[1] < 4:
+                self.status.config(text="", foreground="#555555")
+                return
+            self.root.after(150, lambda: self._snip_ocr(bbox))  # 等遮罩消失再抓屏
+
+        cv.bind("<ButtonPress-1>", on_press)
+        cv.bind("<B1-Motion>", on_move)
+        cv.bind("<ButtonRelease-1>", lambda e: finish(state["x0"], state["y0"], e.x, e.y))
+        ov.bind("<Escape>", lambda e: (ov.destroy(), self._restore_after_snip(),
+                                       self.status.config(text="", foreground="#555555")))
+
+    def _snip_ocr(self, bbox):
+        import ocr as ocrmod
+        try:
+            img = ocrmod.grab_screen(bbox)
+            text = ocrmod.ocr_text(img)
+        except Exception as e:
+            self._restore_after_snip()
+            self.status.config(text=f"识别失败：{e}", foreground="#c01c28")
+            return
+        if not text:
+            self._restore_after_snip()
+            self.status.config(text="未识别出文字", foreground="#c01c28")
+            return
+        # 英文取首个词进查词管线；含中文则整段进（走中文反查）
+        import re as _re
+        tokens = _re.findall(r"[A-Za-z][A-Za-z'-]*", text)
+        query = text if HAS_CJK.search(text) else (tokens[0] if tokens else "")
+        if not query:
+            self._restore_after_snip()
+            self.status.config(text=f"识别到：{text[:40]}", foreground="#555555")
+            return
+        self.status.config(text=f"识别到：{text[:40]}", foreground="#555555")
+        self.var.set(query)
+        self._do_search()
+        self._restore_after_snip()
+        # 取词弹窗：框选位置原地显示识别原文 + 各词中文释义（对标欧路 CaptureGrabWnd::nativeShow）
+        self._snip_popup(bbox, text, tokens)
+
+    # ---------- 截图取词弹窗（借鉴欧路 CaptureGrabWnd::nativeShow） ----------
+
+    @staticmethod
+    def _plain_zh(definition: str) -> str:
+        """释义转纯文本并优先抽取中文段（MDX 释义是 HTML，内置词库已含中文）。"""
+        import re as _re
+        t = _re.sub(r"<[^>]+>", " ", definition)
+        t = _re.sub(r"\s+", " ", t).strip()
+        segs = [s.strip(" ;；,，.") for s in _re.split(r"[;；]| {2,}", t)]
+        zh = [s for s in segs if HAS_CJK.search(s)]
+        out = "；".join(zh) if zh else t
+        return out[:80] + ("…" if len(out) > 80 else "")
+
+    def _lookup_zh(self, word: str) -> tuple[str, str] | None:
+        """快速取释义：显示词库直查 -> 词形还原兜底。返回 (实际命中的词, 中文释义)。"""
+        display = [d for d in self._active_dicts() if getattr(d, "_mgr", None) is None]
+        for w in word_forms(word):
+            for d in display:
+                found = d.lookup(w)
+                if found:
+                    return w, self._plain_zh(found[0].definition)
+        return None
+
+    def _snip_popup(self, bbox, text: str, tokens: list[str]):
+        """在框选位置附近弹出取词结果小窗：原文+复制+逐词中文释义。"""
+        # 收集各词释义（多单词逐个查，去重、上限 6 个）
+        rows: list[tuple[str, str]] = []
+        if HAS_CJK.search(text):
+            for d in self._active_dicts():
+                zh = getattr(d, "search_zh", None)
+                if zh is None:
+                    continue
+                for w, seg in zh(text, 4):
+                    if w.lower() not in [r[0].lower() for r in rows]:
+                        rows.append((w, seg[:80]))
+                if rows:
+                    break
+        else:
+            seen: set[str] = set()
+            for w in tokens[:6]:
+                key = w.casefold()
+                if key in seen:
+                    continue
+                seen.add(key)
+                hit = self._lookup_zh(w)
+                if hit:
+                    rows.append(hit)
+                else:
+                    rows.append((w, "（词库未收录）"))
+
+        pop = tk.Toplevel(self.root)
+        pop.wm_overrideredirect(True)
+        pop.configure(background="#fffff0")
+        try:
+            pop.attributes("-topmost", True)
+        except Exception:
+            pass
+        frm = tk.Frame(pop, bg="#fffff0", padx=10, pady=8)
+        frm.pack(fill="both", expand=True)
+
+        # 顶部：识别原文 + 复制按钮
+        head = tk.Frame(frm, bg="#fffff0")
+        head.pack(fill="x")
+        tk.Label(head, text="📷 ", bg="#fffff0").pack(side="left")
+        raw = text if len(text) <= 48 else text[:48] + "…"
+        tk.Label(head, text=raw, bg="#fffff0", fg="#333333",
+                 font=("Segoe UI", 11, "bold"), wraplength=360, justify="left"
+                 ).pack(side="left", fill="x", expand=True)
+
+        def copy_text():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            copy_btn.configure(text="✓ 已复制", foreground="#26a269")
+            pop.after(1200, lambda: (copy_btn.configure(text="复制原文",
+                                                     foreground="#1a5fb4"), None))
+
+        copy_btn = tk.Button(head, text="复制原文", command=copy_text,
+                             relief="flat", bg="#eef3fb", fg="#1a5fb4",
+                             font=("Segoe UI", 9), cursor="hand2")
+        copy_btn.pack(side="right", padx=(6, 0))
+
+        # 逐词释义
+        for w, zh in rows[:6]:
+            line = tk.Frame(frm, bg="#fffff0")
+            line.pack(fill="x", pady=(5, 0))
+            tk.Label(line, text=w, bg="#fffff0", fg="#1a5fb4",
+                     font=("Segoe UI", 12, "bold")).pack(side="left")
+            tk.Label(line, text=zh, bg="#fffff0", fg="#444444",
+                     font=("Microsoft YaHei", 11), wraplength=330,
+                     justify="left", anchor="w").pack(side="left", fill="x",
+                                                      expand=True, padx=(8, 0))
+
+        # 底部操作
+        foot = tk.Frame(frm, bg="#fffff0")
+        foot.pack(fill="x", pady=(8, 0))
+
+        def open_main():
+            close()
+            self._show_main()
+            self._do_search()
+
+        tk.Button(foot, text="主窗查看完整释义", command=open_main, relief="flat",
+                  bg="#eef3fb", fg="#1a5fb4", font=("Segoe UI", 9),
+                  cursor="hand2").pack(side="left")
+        tk.Label(foot, text="Esc 关闭", bg="#fffff0", fg="#999999",
+                 font=("Segoe UI", 9)).pack(side="right")
+
+        # 定位：框选区域下方；放不下则上方；水平钳制在屏幕内
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        pop.update_idletasks()
+        pw, ph = pop.winfo_reqwidth(), pop.winfo_reqheight()
+        x = max(4, min(bbox[0], sw - pw - 4))
+        y = bbox[3] + 8
+        if y + ph > sh - 4:
+            y = max(4, bbox[1] - ph - 8)
+        pop.wm_geometry(f"+{x}+{y}")
+        pop.deiconify()
+
+        def close(*_a):
+            if pop.winfo_exists():
+                try:
+                    pop.grab_release()
+                except Exception:
+                    pass
+                pop.destroy()
+                try:
+                    self.root.unbind_all("<Escape-popup>")
+                except Exception:
+                    pass
+
+        # Esc 关闭（绑定到 popup 与全局），点击主窗等其他位置（失焦）自动关闭，15s 超时兜底
+        pop.bind("<Escape>", close)
+        try:
+            self.root.bind_all("<Escape-popup>", close)
+        except Exception:
+            pass
+        pop.bind("<FocusOut>", lambda e: pop.after(200, close))
+        pop.after(15000, close)
+        try:
+            pop.grab_set()
+            pop.focus_force()
+        except Exception:
+            pass
+        return pop
+
+    # ---------- 输入联想（借鉴欧路 DicLibs::addNormalizedSuggestionList） ----------
+    # ASCII 输入 → 各词库前缀联想；中文输入 → 释义联想（search_zh 反查英文词头）
+
+    def _on_entry_key(self, event):
+        if event.keysym in ("Return", "Escape", "Up", "Down", "Tab", "Shift_L", "Shift_R"):
+            return
+        # 逐键输入只做即时查询，不写历史（避免 study 拆成 s/st/stu/stud/study 五条）
+        self._do_search(record=False)
+        self._refresh_tips()
+
+    def _on_entry_return(self, event):
+        if self.tip_win is not None and self.tip_list is not None and self.tip_list.curselection():
+            self._tip_accept()
+            return
+        self._hide_tips()
+        self._do_search()
+
+    def _refresh_tips(self):
+        word = self.var.get().strip()
+        # 联想候选只取显示词库（借鉴欧路：Hunspell 拼写字典只做词形还原，不参与联想）
+        display = [d for d in self._active_dicts() if getattr(d, "_mgr", None) is None]
+        if not word or not display:
+            self._hide_tips()
+            return
+        items: list[tuple[str, str]] = []
+        if HAS_CJK.search(word):
+            # 中文释义联想：释义含该中文的英文词（输入「学习」联想出 study）
+            seen: set[str] = set()
+            for d in display:
+                zh = getattr(d, "search_zh", None)
+                if zh is None:
+                    continue
+                for w, seg in zh(word, 8):
+                    if w.lower() not in seen:
+                        seen.add(w.lower())
+                        items.append((f"{w}  —  {seg}", w))
+        else:
+            seen = set()
+            for d in display:
+                for w in d.prefix(word, 8):
+                    if w not in seen:
+                        seen.add(w)
+                        items.append((w, w))
+        # 跨库聚合后统一「短词优先 + 字母序」（借鉴 DBIndex::Comparor_Rating）
+        items.sort(key=lambda t: (len(t[1]), t[1]))
+        items = items[:8]
+        if not items or (len(items) == 1 and items[0][1].lower() == word.lower()):
+            self._hide_tips()
+            return
+        self._tip_items = items
+        self._show_tip()
+
+    def _show_tip(self):
+        if self.tip_win is None:
+            self.tip_win = tk.Toplevel(self.root)
+            self.tip_win.wm_overrideredirect(True)
+            self.tip_list = tk.Listbox(
+                self.tip_win, font=("Segoe UI", 12), activestyle="none",
+                bg="#ffffff", fg="#1a1a1a", relief="solid", bd=1,
+                highlightthickness=0, exportselection=False,
+            )
+            self.tip_list.pack(fill="both", expand=True)
+            self.tip_list.bind("<ButtonRelease-1>", self._tip_click)
+        self.tip_list.delete(0, "end")
+        for text, _w in self._tip_items:
+            self.tip_list.insert("end", text)
+        self.tip_list.selection_clear(0, "end")
+        self.tip_list.selection_set(0)
+        self.tip_list.configure(width=max(28, max(len(t) for t, _ in self._tip_items)))
+        x = self.entry.winfo_rootx()
+        y = self.entry.winfo_rooty() + self.entry.winfo_height()
+        self.tip_win.wm_geometry(f"+{x}+{y}")
+        self.tip_win.deiconify()
+        self.tip_win.lift()
+
+    def _tip_move(self, delta: int):
+        if self.tip_win is None or not self.tip_list.size():
+            return
+        cur = self.tip_list.curselection()
+        idx = (cur[0] + delta) if cur else 0
+        idx = max(0, min(idx, self.tip_list.size() - 1))
+        self.tip_list.selection_clear(0, "end")
+        self.tip_list.selection_set(idx)
+        self.tip_list.see(idx)
+
+    def _tip_accept(self):
+        cur = self.tip_list.curselection()
+        if not cur:
+            return
+        word = self._tip_items[cur[0]][1]
+        self._hide_tips()
+        self.var.set(word)
+        self._do_search()
+
+    def _tip_click(self, event):
+        idx = self.tip_list.nearest(event.y)
+        if idx >= 0:
+            self.tip_list.selection_clear(0, "end")
+            self.tip_list.selection_set(idx)
+            self._tip_accept()
+
+    def _hide_tips(self):
+        if self.tip_win is not None:
+            self.tip_win.destroy()
+            self.tip_win = None
+            self.tip_list = None
+            self._tip_items = []
+
+    def _active_dicts(self):
+        return [d for d, m in zip(self.dicts, self._metas) if m.get("enabled", True)]
+
+    def _do_search(self, record: bool = True):
         word = self.var.get().strip()
         if not word:
             self._show_welcome()
             return
+        # 查找顺序（借鉴欧路：显示词库吃词根，Hunspell 词缀库兜底）：
+        # 1) 显示词库直查  2) 词缀引擎还原词根后回查显示词库
+        # 3) 盲拆规则兜底  4) 词缀库自身的词形还原/词族展示
+        display = [d for d in self._active_dicts() if getattr(d, "_mgr", None) is None]
+        affix_dicts = [d for d in self._active_dicts()
+                       if getattr(d, "_mgr", None) is not None
+                       and hasattr(d._mgr, "analyze")]
         results = []
-        for d, meta in zip(self.dicts, self._metas):
-            if not meta.get("enabled", True):
-                continue
+        for d in display:
             found = d.lookup(word)
             if found:
                 results.append((d.name, found))
+
+        fallback_word = ""
+        alt_candidates: list[str] = []
+        if not results and not HAS_CJK.search(word):
+            for d in affix_dicts:
+                alt_candidates.extend(d._mgr.analyze(word))
+            if not alt_candidates:
+                alt_candidates = word_forms(word)[1:]  # 无词缀库时退回盲拆
+            for alt in alt_candidates:
+                for d in display + affix_dicts:
+                    found = d.lookup(alt)
+                    if found:
+                        results.append((d.name, found))
+                if results:
+                    fallback_word = alt
+                    break
+
+        # 全部落空：展示词缀库的词形还原/词族（如查 studies 给出 → study 词族）
+        if not results and alt_candidates:
+            for d in affix_dicts:
+                found = d.lookup(word)
+                if found:
+                    results.append((d.name, found))
 
         self.text.delete("1.0", "end")
         if not results:
@@ -435,9 +920,7 @@ class MiniDictApp:
             zh_hits = []
             if HAS_CJK.search(word):
                 seen = set()
-                for d, meta in zip(self.dicts, self._metas):
-                    if not meta.get("enabled", True):
-                        continue
+                for d in self._active_dicts():
                     for w, seg in d.search_zh(word, 40):
                         if w.lower() not in seen:
                             seen.add(w.lower())
@@ -454,21 +937,29 @@ class MiniDictApp:
                     self.text.tag_bind(tag, "<Enter>", lambda e: self.text.config(cursor="hand2"))
                     self.text.tag_bind(tag, "<Leave>", lambda e: self.text.config(cursor=""))
                 self.text.insert("end", "\n")
-            # 给前缀提示
-            sugg = []
-            for d, meta in zip(self.dicts, self._metas):
-                if meta.get("enabled", True):
+            # 拼写建议（借鉴欧路 SuggestMgr：编辑距离近似）+ 前缀提示
+            sugg: list[str] = []
+            for d in self._active_dicts():
+                sugg.extend(d.suggest(word, 5))
+            if not sugg:
+                for d in self._active_dicts():
                     sugg.extend(d.prefix(word, 8))
-            sugg = sorted(set(sugg))[:10]
+            sugg = sorted(dict.fromkeys(sugg), key=lambda s: (len(s), s))[:10]
             if sugg:
-                self.text.insert("end", "相似单词：", "dict")
+                self.text.insert("end", "是不是想查：", "dict")
                 self.text.insert("end", "  ".join(sugg) + "\n", "def")
             return
 
         self.current_word = word
         self._update_star()
-        self.text.insert("end", word, "word")
-        self.text.insert("end", f"\n\n", "def")
+        if record:
+            self.history.add(word)  # 查词历史（仅 Enter / 查词按钮 / 联想选中 / 点击跳词时记录）
+        if fallback_word:
+            self.text.insert("end", word, "word")
+            self.text.insert("end", f"  → 词形还原：{fallback_word}\n\n", "dict")
+        else:
+            self.text.insert("end", word, "word")
+            self.text.insert("end", f"\n\n", "def")
         for dname, entries in results:
             self.text.insert("end", f"〔{dname}〕\n", "dict")
             for e in entries:
@@ -487,6 +978,12 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1].strip():
         app.var.set(sys.argv[1].strip())
         root.after(200, app._do_search)
+    # 快捷键提示（全局热键仅在 Windows 生效；应用内 F4 / Ctrl+F 全平台有效）
+    import hotkeys as hkmod
+    if app.hotkeys is not None and app.hotkeys.available:
+        app.status.config(text=hkmod.status_hint() + "　", foreground="#1a5fb4")
+    else:
+        app.status.config(text=hkmod.status_hint() + "　", foreground="#555555")
     root.mainloop()
 
 

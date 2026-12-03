@@ -1,16 +1,29 @@
 """
 dictlib.py — 最小查词引擎（干净实现，零第三方依赖）
 只做两件事：加载词库、查词。
-支持格式：CSV/TSV/JSON/TXT 词表、StarDict (.ifo/.idx/.dict[.dz])。
+支持格式：CSV/TSV/JSON/TXT 词表、StarDict (.ifo/.idx/.dict[.dz])、MDX (.mdx)。
+
+借鉴净室分析得到的引擎设计（见 docs/eudic-core-analysis.md）：
+- 查询归一化管道：小写 + 去重音统一后再进索引
+- 通配符查询（* / ?）
+- 大词库懒加载（MDX 只建词索引，释义按需解压读取）
+- 内容哈希识别词库（防重复导入）
 """
 from __future__ import annotations
 
+import bisect
 import csv
+import difflib
+import fnmatch
 import gzip
+import hashlib
 import json
 import os
 import re
 import struct
+import time
+import unicodedata
+import zlib
 from dataclasses import dataclass, field
 
 
@@ -26,6 +39,61 @@ CJK_RUN = re.compile(r"[\u4e00-\u9fff][\u4e00-\u9fff·]{0,15}")
 HAS_CJK = re.compile(r"[\u4e00-\u9fff]")
 
 
+# ---------- 查询归一化（借鉴欧路 StrOpt::normalize / removeAccentForIdx） ----------
+
+def normalize(text: str) -> str:
+    """查询/词头统一归一化：小写 + 去重音（NFKD 分解后丢弃组合符）。"""
+    t = unicodedata.normalize("NFKD", text)
+    t = "".join(ch for ch in t if not unicodedata.combining(ch))
+    return t.strip().lower()
+
+
+def word_forms(word: str) -> list[str]:
+    """词形还原（借鉴欧路 AffixMgr 思想，规则轻量版）：
+    查 running 找到 run、查 studies 找到 study。返回按优先级排列的候选形。"""
+    w = word.strip().lower()
+    out = [w]
+    def add(x):
+        if x and x not in out:
+            out.append(x)
+    if w.endswith("ies") and len(w) > 4:
+        add(w[:-3] + "y")          # studies -> study
+        add(w[:-3] + "ie")         # ties -> tie
+    if w.endswith("ves") and len(w) > 4:
+        add(w[:-3] + "f")          # wolves -> wolf
+        add(w[:-3] + "fe")         # knives -> knife
+    if w.endswith("es") and len(w) > 3:
+        add(w[:-2])
+    if w.endswith("s") and len(w) > 2:
+        add(w[:-1])
+    if w.endswith("ied") and len(w) > 4:
+        add(w[:-3] + "y")          # studied -> study
+    if w.endswith("ed") and len(w) > 3:
+        add(w[:-1])                # hoped -> hope
+        add(w[:-2])                # jumped -> jump
+    if w.endswith("ing") and len(w) > 4:
+        add(w[:-3])                # doing -> do
+        add(w[:-3] + "e")          # hoping -> hope
+        add(w[:-4])                # running -> run
+    if w.endswith("ly") and len(w) > 4:
+        add(w[:-2])                # quickly -> quick
+        add(w[:-2] + "le")         # simply -> simple
+    if w.endswith("er") and len(w) > 3:
+        add(w[:-2])
+    if w.endswith("est") and len(w) > 4:
+        add(w[:-3])
+    return out
+
+
+def file_hash(path: str) -> str:
+    """文件 SHA-256（借鉴欧路 DicInfo::calculateHashFromFile：按内容识别词库）。"""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 class DictBase:
     """词库基类：统一接口 lookup(word) -> list[Entry]。"""
     name = "未命名词库"
@@ -34,6 +102,10 @@ class DictBase:
         raise NotImplementedError
 
     def prefix(self, word: str, limit: int = 20) -> list[str]:
+        return []
+
+    def suggest(self, word: str, limit: int = 5) -> list[str]:
+        """拼写建议（借鉴欧路 Hunspell SuggestMgr 思想，编辑距离近似）。"""
         return []
 
     def search_zh(self, query: str, limit: int = 50) -> list[tuple[str, str]]:
@@ -45,12 +117,12 @@ class DictBase:
 
 
 class SimpleDict(DictBase):
-    """内存词库：word(lower) -> [Entry]，另建中文片段反向索引。"""
+    """内存词库：normalized word -> [Entry]，另建中文片段反向索引。"""
     def __init__(self, name: str, entries: list[Entry]):
         self.name = name
         self._data: dict[str, list[Entry]] = {}
         for e in entries:
-            self._data.setdefault(e.word.strip().lower(), []).append(e)
+            self._data.setdefault(normalize(e.word), []).append(e)
         self._keys = sorted(self._data)
         # 中文反查索引：中文片段 -> [英文词头]（仅收录 ≤16 字片段，覆盖释义与例句译文）
         self._zh: dict[str, list[str]] = {}
@@ -62,20 +134,32 @@ class SimpleDict(DictBase):
         self._zh_keys = sorted(self._zh)
 
     def lookup(self, word: str) -> list[Entry]:
-        w = word.strip().lower()
+        w = normalize(word)
+        if any(c in w for c in "*?"):  # 通配符查询（借鉴 StrOpt::isWildcardQuery）
+            out: list[Entry] = []
+            for k in fnmatch.filter(self._keys, w)[:50]:
+                out.extend(self._data[k])
+            return out
         return self._data.get(w, [])
 
     def prefix(self, word: str, limit: int = 20) -> list[str]:
-        w = word.strip().lower()
+        """前缀提示：二分定位，按「短优先 + 字母序」排序（借鉴 DBIndex::Comparor_Rating）。"""
+        w = normalize(word)
         if not w:
             return []
+        i = bisect.bisect_left(self._keys, w)
         out = []
-        for k in self._keys:
-            if k.startswith(w):
-                out.append(k)
-                if len(out) >= limit:
-                    break
-        return out
+        for k in self._keys[i:]:
+            if not k.startswith(w):
+                break
+            out.append(k)
+        out.sort(key=lambda k: (len(k), k))
+        return out[:limit]
+
+    def suggest(self, word: str, limit: int = 5) -> list[str]:
+        if any(c in word for c in "*?"):
+            return []
+        return difflib.get_close_matches(normalize(word), self._keys, n=limit, cutoff=0.72)
 
     def __len__(self) -> int:
         return sum(len(v) for v in self._data.values())
@@ -175,7 +259,8 @@ def _open_maybe_gz(path: str):
 
 
 class StarDict(DictBase):
-    """StarDict 词库：读 .ifo（元信息）+ .idx（索引）+ .dict[.dz]（数据）。"""
+    """StarDict 词库：读 .ifo（元信息）+ .idx（索引）+ .dict[.dz]（数据）。
+    索引进内存，释义按需读取（借鉴 DicLibs::deferLoadLib 懒加载思想）。"""
     def __init__(self, ifo_path: str, name: str | None = None):
         self.name = name or os.path.splitext(os.path.basename(ifo_path))[0]
         base = ifo_path[:-4]
@@ -197,9 +282,9 @@ class StarDict(DictBase):
         if not os.path.exists(dict_path):
             raise FileNotFoundError(f"找不到 {dict_path}")
         self.dict_path = dict_path
+        self._dict_fh = None
         # 读 idx：词(NUL) + 4字节偏移 + 4字节大小（大端）
         self._index: dict[str, list[tuple[int, int]]] = {}
-        self._keys: list[str] = []
         with open(idx_path, "rb") as f:
             data = f.read()
         i = 0
@@ -212,47 +297,371 @@ class StarDict(DictBase):
             if j + 8 > n:
                 break
             off, size = struct.unpack(">II", data[j + 1:j + 9])
-            self._index.setdefault(word.lower(), []).append((off, size))
-            self._keys.append(word.lower())
+            self._index.setdefault(normalize(word), []).append((off, size))
             i = j + 9
-        self._keys.sort()
+        self._keys = sorted(self._index)
         self._cache: dict[tuple[int, int], str] = {}
 
     def _read_data(self, off: int, size: int) -> str:
         key = (off, size)
         if key in self._cache:
             return self._cache[key]
-        with _open_maybe_gz(self.dict_path) as f:
-            f.seek(off)
-            raw = f.read(size)
+        if self._dict_fh is None:
+            self._dict_fh = _open_maybe_gz(self.dict_path)
+        self._dict_fh.seek(off)
+        raw = self._dict_fh.read(size)
         # StarDict 数据常见 text/plain 或 html，去掉可能的前导类型标记
         text = raw.decode("utf-8", errors="replace")
         text = re.sub(r"^[a-zA-Z0-9_-]{1,20}:\s*", "", text, count=1)
+        if len(self._cache) > 256:
+            self._cache.clear()
         self._cache[key] = text
         return text
 
     def lookup(self, word: str) -> list[Entry]:
-        w = word.strip().lower()
+        w = normalize(word)
+        if any(c in w for c in "*?"):
+            out: list[Entry] = []
+            for k in fnmatch.filter(self._keys, w)[:50]:
+                for off, size in self._index.get(k, []):
+                    out.append(Entry(k, self._read_data(off, size)))
+            return out
         out = []
         for off, size in self._index.get(w, []):
             out.append(Entry(word, self._read_data(off, size)))
         return out
 
     def prefix(self, word: str, limit: int = 20) -> list[str]:
-        w = word.strip().lower()
+        w = normalize(word)
         if not w:
             return []
+        i = bisect.bisect_left(self._keys, w)
         out = []
-        for k in self._keys:
-            if k.startswith(w):
-                if not out or out[-1] != k:
-                    out.append(k)
-                    if len(out) >= limit:
-                        break
-        return out
+        for k in self._keys[i:]:
+            if not k.startswith(w):
+                break
+            out.append(k)
+        out.sort(key=lambda k: (len(k), k))
+        return out[:limit]
+
+    def suggest(self, word: str, limit: int = 5) -> list[str]:
+        if any(c in word for c in "*?"):
+            return []
+        return difflib.get_close_matches(normalize(word), self._keys, n=limit, cutoff=0.72)
 
     def __len__(self) -> int:
         return len(self._keys)
+
+
+# ---------- MDX（借鉴欧路 LibMdx：自建词索引 + 释义按需解压） ----------
+
+_MDX_TAG = re.compile(rb'(\w+)="(.*?)"', re.DOTALL)
+_MDX_LINK = re.compile(r"^@@@LINK=(.+?)\s*$")
+_HTML_BR = re.compile(r"<br\s*/?>|</p\s*>|</div\s*>|</li\s*>|</tr\s*>", re.I)
+_HTML_TAG = re.compile(r"<[^>]+>")
+
+
+def _mdx_html_to_text(s: str) -> str:
+    """MDX 词条多为 HTML 片段，转成 MiniDict 文本渲染器友好的多行文本。"""
+    s = _HTML_BR.sub("\n", s)
+    s = _HTML_TAG.sub("", s)
+    for a, b in (("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'),
+                 ("&nbsp;", " "), ("&#39;", "'"), ("&amp;", "&")):
+        s = s.replace(a, b)
+    lines = [ln.strip() for ln in s.split("\n")]
+    return "\n".join(ln for ln in lines if ln)
+
+
+class MdxDict(DictBase):
+    """MDX v1/v2 词库（zlib/无压缩块；LZO 压缩或加密文件给出明确提示）。
+    只在内存里建词索引（词 -> 记录块内偏移），释义按需解压读取。"""
+    def __init__(self, path: str, name: str | None = None):
+        self.name = name or os.path.splitext(os.path.basename(path))[0]
+        self._path = path
+        self._fh = open(path, "rb")
+        self._block_cache: dict[int, bytes] = {}   # 块号 -> 解压后内容（小缓存）
+        self._parse_header()
+        self._build_index()
+
+    # ----- 头部 -----
+    def _parse_header(self):
+        f = self._fh
+        header_size = struct.unpack(">I", f.read(4))[0]
+        header_bytes = f.read(header_size)
+        adler = struct.unpack("<I", f.read(4))[0]
+        if adler != zlib.adler32(header_bytes) & 0xFFFFFFFF:
+            raise ValueError("MDX 头部校验失败（文件损坏）")
+        text = header_bytes[:-2].decode("utf-16-le", errors="replace")
+        self.header = {k.decode(): v.decode() for k, v in _MDX_TAG.findall(text.encode("utf-8"))}
+        self._version = float(self.header.get("GeneratedByEngineVersion", "1.0"))
+        self._num_fmt = ">Q" if self._version >= 2.0 else ">I"
+        self._num_w = 8 if self._version >= 2.0 else 4
+        enc = self.header.get("Encoding", "UTF-16").upper()
+        self._enc = {"GBK": "GB18030", "GB2312": "GB18030"}.get(enc, enc)
+        enc_flag = self.header.get("Encrypted", "0")
+        try:
+            self._encrypt = 0 if enc_flag in ("No", "0") else (1 if enc_flag == "Yes" else int(enc_flag))
+        except ValueError:
+            self._encrypt = 0
+        self._key_block_offset = f.tell()
+        if self._encrypt:
+            raise ValueError("该 MDX 文件启用了加密（Encrypted），MiniDict 不支持加密词库")
+
+    def _read_number(self, f) -> int:
+        return struct.unpack(self._num_fmt, f.read(self._num_w))[0]
+
+    # ----- 词索引 -----
+    def _build_index(self):
+        f = self._fh
+        f.seek(self._key_block_offset)
+        if self._version >= 2.0:
+            block = f.read(8 * 5)
+            num_key_blocks, self._num_entries, _, key_block_info_size, key_block_size = \
+                struct.unpack(">5Q", block)
+            adler = struct.unpack(">I", f.read(4))[0]
+            if adler != zlib.adler32(block) & 0xFFFFFFFF:
+                raise ValueError("MDX 关键区块校验失败")
+        else:
+            num_key_blocks, self._num_entries, key_block_info_size, key_block_size = \
+                struct.unpack(">4I", f.read(4 * 4))
+        key_block_info = f.read(key_block_info_size)
+        sizes = self._decode_key_block_info(key_block_info)
+        key_block_compressed = f.read(key_block_size)
+        self._record_block_offset = f.tell()
+        # 解出词 -> 记录偏移
+        self._keys: list[str] = []                 # 归一化词，有序
+        self._index: dict[str, list[int]] = {}     # 归一化词 -> [记录起始偏移]
+        self._starts: list[int] = []               # 与 _keys 对齐的记录偏移（用于定位块）
+        i = 0
+        for comp_size, decomp_size in sizes:
+            kb = self._decompress(key_block_compressed[i:i + comp_size], decomp_size)
+            i += comp_size
+            self._split_key_block(kb)
+
+    def _decode_key_block_info(self, info: bytes) -> list[tuple[int, int]]:
+        if self._version >= 2.0:
+            if info[:4] != b"\x02\x00\x00\x00":
+                raise ValueError("MDX 关键区索引块异常")
+            if self._encrypt & 0x02:
+                raise ValueError("该 MDX 关键区索引加密（Encrypted=2），MiniDict 不支持")
+            info = zlib.decompress(info[8:])
+        out = []
+        i = 0
+        text_term = 1 if self._version >= 2.0 else 0
+        byte_w = 2 if self._version >= 2.0 else 1
+        while i < len(info):
+            i += self._num_w                      # 块内词条数（跳过）
+            head_size = struct.unpack(">H" if self._version >= 2.0 else ">B", info[i:i + byte_w])[0]
+            i += byte_w
+            i += (head_size + text_term) * (2 if self._enc == "UTF-16" else 1)
+            tail_size = struct.unpack(">H" if self._version >= 2.0 else ">B", info[i:i + byte_w])[0]
+            i += byte_w
+            i += (tail_size + text_term) * (2 if self._enc == "UTF-16" else 1)
+            comp = self._read_number_from(info, i); i += self._num_w
+            decomp = self._read_number_from(info, i); i += self._num_w
+            out.append((comp, decomp))
+        return out
+
+    def _read_number_from(self, buf: bytes, i: int) -> int:
+        return struct.unpack(self._num_fmt, buf[i:i + self._num_w])[0]
+
+    @staticmethod
+    def _decompress(block: bytes, decomp_size: int) -> bytes:
+        btype = block[:4]
+        if btype == b"\x00\x00\x00\x00":
+            return block[8:]
+        if btype == b"\x02\x00\x00\x00":
+            return zlib.decompress(block[8:])
+        if btype == b"\x01\x00\x00\x00":
+            raise ValueError("该 MDX 使用 LZO 压缩，需要 python-lzo 支持，MiniDict 暂不包含")
+        raise ValueError("未知的 MDX 压缩类型")
+
+    def _split_key_block(self, kb: bytes):
+        w = self._num_w
+        enc = self._enc
+        delim = b"\x00\x00" if enc == "UTF-16" else b"\x00"
+        step = 2 if enc == "UTF-16" else 1
+        i = 0
+        if not hasattr(self, "_start_word"):
+            self._start_word: dict[int, str] = {}
+        while i < len(kb):
+            start = struct.unpack(self._num_fmt, kb[i:i + w])[0]
+            j = i + w
+            while j < len(kb) and kb[j:j + step] != delim:
+                j += step
+            word = kb[i + w:j].decode(enc, errors="replace").strip()
+            self._index.setdefault(normalize(word), []).append(start)
+            self._keys.append(normalize(word))
+            self._starts.append(start)
+            self._start_word.setdefault(start, word)
+            i = j + step
+
+    # ----- 记录块（懒加载） -----
+    def _build_record_map(self):
+        if hasattr(self, "_rec_blocks"):
+            return
+        f = self._fh
+        f.seek(self._record_block_offset)
+        num_blocks = self._read_number(f)
+        self._read_number(f)  # 总词条数（与 _num_entries 一致，跳过）
+        f.read(self._num_w)   # record_block_info_size（跳过）
+        f.read(self._num_w)   # record_block_size（跳过）
+        self._rec_blocks = []  # (文件偏移, comp_size, 解压后起始偏移, 解压后长度)
+        decomp_base = 0
+        for _ in range(num_blocks):
+            comp = self._read_number(f)
+            decomp = self._read_number(f)
+            self._rec_blocks.append((f.tell(), comp, decomp_base, decomp))
+            decomp_base += decomp
+            f.seek(comp, 1)
+
+    def _read_record(self, start: int, end: int) -> str:
+        self._build_record_map()
+        # 定位块
+        lo, hi, pos = 0, len(self._rec_blocks), None
+        for bi, (foff, comp, dstart, dlen) in enumerate(self._rec_blocks):
+            if dstart <= start < dstart + dlen:
+                pos = bi
+                break
+        if pos is None:
+            return ""
+        foff, comp, dstart, dlen = self._rec_blocks[pos]
+        if pos not in self._block_cache:
+            self._fh.seek(foff)
+            raw = self._fh.read(comp)
+            data = self._decompress(raw, dlen)
+            if len(self._block_cache) > 4:
+                self._block_cache.clear()
+            self._block_cache[pos] = data
+        data = self._block_cache[pos]
+        text = data[start - dstart:min(end - dstart, dlen)].decode(self._enc, errors="replace")
+        return _mdx_html_to_text(text.strip("\x00").strip())
+
+    def _entry_end(self, i: int) -> int:
+        """词 i 的记录结束偏移 = 下一个词的起始偏移；块边界由 _read_record 截断兜底。"""
+        if i + 1 < len(self._starts):
+            return self._starts[i + 1]
+        self._build_record_map()
+        return self._rec_blocks[-1][2] + self._rec_blocks[-1][3]
+
+    # ----- 统一接口 -----
+    def lookup(self, word: str, _depth: int = 0) -> list[Entry]:
+        w = normalize(word)
+        if any(c in w for c in "*?"):
+            out: list[Entry] = []
+            for k in fnmatch.filter(self._keys, w)[:50]:
+                out.extend(self.lookup(k, _depth))
+            return out
+        out = []
+        starts = self._index.get(w, [])
+        for start in starts:
+            end = self._end_for(start)
+            text = self._read_record(start, end)
+            m = _MDX_LINK.match(text)
+            if m and _depth < 3:  # 跳转词条（@@@LINK=...）
+                return self.lookup(m.group(1), _depth + 1)
+            out.append(Entry(word, text))
+        return out
+
+    def _end_for(self, start: int) -> int:
+        # 同一记录偏移可能对应多词（同词多块）；取紧随其后且大于 start 的最小偏移
+        import bisect as _b
+        idx = _b.bisect_left(self._starts, start)
+        if idx + 1 < len(self._starts) and self._starts[idx] == start:
+            return self._starts[idx + 1]
+        self._build_record_map()
+        return self._rec_blocks[-1][2] + self._rec_blocks[-1][3]
+
+    def prefix(self, word: str, limit: int = 20) -> list[str]:
+        w = normalize(word)
+        if not w:
+            return []
+        i = bisect.bisect_left(self._keys, w)
+        out = []
+        for k in self._keys[i:]:
+            if not k.startswith(w):
+                break
+            out.append(k)
+        out.sort(key=lambda k: (len(k), k))
+        return out[:limit]
+
+    def suggest(self, word: str, limit: int = 5) -> list[str]:
+        if any(c in word for c in "*?"):
+            return []
+        return difflib.get_close_matches(normalize(word), self._keys, n=limit, cutoff=0.72)
+
+    def search_zh(self, query: str, limit: int = 50) -> list[tuple[str, str]]:
+        # MDX 词库通常较大，中文反查按需扫描前 5000 词条
+        q = query.strip()
+        if not q or not HAS_CJK.search(q):
+            return []
+        out: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for k in self._keys[:5000]:
+            for start in self._index.get(k, []):
+                text = self._read_record(start, self._end_for(start))
+                if q in text:
+                    orig = self._word_of(start)
+                    if orig and orig.lower() not in seen:
+                        seen.add(orig.lower())
+                        out.append((orig, q))
+                        if len(out) >= limit:
+                            return out
+        return out
+
+    def _word_of(self, start: int) -> str:
+        return self._start_word.get(start, "")
+
+    def __len__(self) -> int:
+        return self._num_entries
+
+
+# ---------- 查词历史（借鉴欧路 CustomizeSQL 历史，轻量 JSON 版） ----------
+
+class History:
+    """查词历史：追加式 JSON 持久化，保留最近 max_keep 条。"""
+
+    def __init__(self, path: str, max_keep: int = 1000):
+        self.path = path
+        self.max_keep = max_keep
+        self._items: list[dict] = []
+        self._load()
+
+    def _load(self):
+        if not os.path.exists(self.path):
+            return
+        try:
+            with open(self.path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                self._items = [x for x in data if isinstance(x, dict) and x.get("word")]
+        except Exception:
+            pass
+
+    def _save(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(self._items, f, ensure_ascii=False, indent=1)
+
+    def add(self, word: str):
+        word = word.strip()
+        if not word:
+            return
+        if self._items and self._items[-1]["word"] == word:
+            return  # 连续重复不记
+        self._items.append({"word": word, "time": time.strftime("%Y-%m-%d %H:%M:%S")})
+        if len(self._items) > self.max_keep:
+            self._items = self._items[-self.max_keep:]
+        self._save()
+
+    def recent(self, n: int = 100) -> list[dict]:
+        return list(reversed(self._items[-n:]))
+
+    def clear(self):
+        self._items = []
+        self._save()
+
+    def __len__(self) -> int:
+        return len(self._items)
 
 
 # ---------- 我的单词（生词本，持久化） ----------
@@ -319,10 +728,18 @@ def load_dict(path: str) -> DictBase:
     p = path.lower()
     if p.endswith(".ifo"):
         return StarDict(path)
+    if p.endswith(".mdx"):
+        return MdxDict(path)
     if p.endswith(".json"):
         return load_json(path)
     if p.endswith(".csv"):
         return load_csv(path)
-    if p.endswith(".tsv") or p.endswith(".txt") or p.endswith(".dic"):
+    if p.endswith(".tsv") or p.endswith(".txt"):
+        return load_txt(path)
+    if p.endswith(".dic"):
+        # Hunspell .dic（带 .aff 词缀规则）走词缀引擎；否则当纯文本词表
+        if os.path.exists(os.path.splitext(path)[0] + ".aff"):
+            from affix import HunspellDict
+            return HunspellDict(path)
         return load_txt(path)
     raise ValueError(f"不支持的词库格式：{os.path.splitext(path)[1]}")

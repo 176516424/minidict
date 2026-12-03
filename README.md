@@ -40,18 +40,118 @@ python3 minidict.py word     # 启动并直接查 word
 | CSV / TSV | 第一列单词、第二列释义，可选表头 `word,definition` |
 | JSON | `[{word,definition},…]` 或 `{word: definition}` |
 | TXT | 每行 `word = definition` / `word: definition` / `word<TAB>definition` |
-| StarDict | `.ifo` + `.idx` + `.dict`（支持 `.dict.dz` gzip） |
+| StarDict | `.ifo` + `.idx` + `.dict`（支持 `.dict.dz` gzip；释义按需读取） |
+| MDX | `.mdx`（v1/v2，zlib 或无压缩块；释义按需解压，LZO 压缩与加密文件给出明确提示） |
+| Hunspell | `.dic` + `.aff`（词缀规则词库：变形词自动归位 + 词族展示，见下） |
 
 内置词库 `builtin.csv`（107 个常用词）保证开箱可用。
+
+## 词缀引擎（AffixMgr，v0.4，迁移自欧路内嵌 Hunspell）
+
+欧路内嵌了完整 Hunspell（`AffixMgr` 107 个方法）。C++ 代码不可迁移（LGPL + 编译产物），
+但 **词缀规则文件格式是公开规范**，`affix.py` 按公开格式净室重写（零第三方依赖）：
+
+- **有验证的词形还原**：查 `studies` → 按 `SFX S y ies [^aeiou]y` 规则反推 `study`，
+  且词根必须在 `.dic` 中带有对应旗标 —— 区别于盲拆规则（`word_forms`）的噪声候选
+- **前缀 / 后缀 / 跨积**：`unzip → zip`、`unhappiness → happy`（un + ness 跨积）
+- **词族生成**：`happy → happier / happiest`（对标 `AffixMgr::expand_rootword`）
+- **不规则形直查**：`running / wolves / knives` 由 `.dic` 直接收录（与 Hunspell 语义一致）
+- **查询链路**：显示词库优先吃词根 → 盲拆兜底 → 词缀库词形展示，与欧路行为一致
+
+词库来源：公开的 Hunspell 词典文件（如 [LibreOffice dictionaries](https://github.com/LibreOffice/dictionaries) 的 `en_US.aff` / `en_US.dic`）。
+通过「词库管理 → 导入词库」选择 `.dic`（需同目录有 `.aff`）即可挂载。
+
+测试：`python3 tests/test_affix.py`（手工小词库全链路 + 真实 en_US 回归，29 项断言）。
+
+## 输入联想（v0.4，迁移自欧路 `DicLibs::addNormalizedSuggestionList`）
+
+输入框下实时弹出候选列表（对标欧路输入联想）：
+
+- **英文输入 → 前缀联想**：跨显示词库聚合，短词优先（借鉴 `DBIndex::Comparor_Rating`）
+- **中文输入 → 中文释义联想**：输入「学习」即时联想出释义含「学习」的英文词
+  （`learn — 学习`、`study — 学习`），来自各词库 `search_zh` 反向索引
+- 键盘操作：↑/↓ 选择、Enter 查询选中词、Esc 关闭；鼠标点击同样生效
+- 与欧路口径一致：Hunspell 词缀库只做词形还原，不参与联想候选
+
+测试：`DISPLAY=:99 python3 tests/test_tips.py`（11 项断言，需图形环境）。
+
+## 截图取词（v0.4，借鉴欧路 SnipCapture，OCR 纯离线）
+
+点「📷 截图取词」→ 全屏遮罩拖拽框选 → 离线 OCR → 识别文本直接进查词管线。
+
+- **OCR 与欧路不同路**：欧路走 Windows 系统 OCR + 自家云端 API；MiniDict 用开源
+  **RapidOCR**（PaddleOCR 模型 + ONNX Runtime，中英文混合识别），**完全离线，无云端调用**
+- **零安装**：OCR 运行库（win_amd64 wheel，覆盖 Windows Python 3.11/3.12/3.13，约 172MB）
+  不进 git（体积原因），从 GitHub Release 下载 `minidict-v0.7-vendor-part1.zip` +
+  `part2.zip`，解压到项目目录 `vendor/wheels/` 下（首次使用自动解压到 `vendor/runtime/`
+  并直接从项目内 import）—— 不联网、不进 site-packages、不需要任何安装命令；
+  项目目录只读时回退到 `%LOCALAPPDATA%\MiniDict\ocr_runtime`。
+  若已 pip 安装 `rapidocr-onnxruntime`，无 vendor 也可直接用
+- 英文识别结果取首个词查词；中文识别结果整段进中文反查
+- 屏幕抓取：PIL.ImageGrab（Windows/macOS 原生；Linux X11 需 Pillow 带 xcb，失败自动回退
+  `scrot` / ImageMagick `import`）
+- Linux 开发环境（vendor 内是 Windows 二进制无法加载）：回退 pip 安装的
+  `rapidocr-onnxruntime`
+- 已知限制：仅支持主屏选区；Windows 高 DPI 缩放下选区坐标可能有偏移（后续适配）
+
+测试：`DISPLAY=:99 python3 tests/test_ocr.py`（7 项断言）、
+`python3 tests/test_ocr_vendor.py`（25 项断言：wheel 选包矩阵/解压/导入）。
+
+### 取词弹窗（借鉴欧路 `CaptureGrabWnd::nativeShow`）
+
+截图识别完成后，**在框选位置原地弹出结果小窗**：
+
+- 顶部显示识别原文，一键**「复制原文」**（复制按钮会短暂变为「✓ 已复制」）
+- **多单词支持**：识别文本中的每个单词逐个查词，各显示一行中文释义；
+  未命中的词自动做词形还原兜底，均未收录则标注「词库未收录」
+- 中文识别文本自动走释义反查，弹窗直接列出对应的英文词头
+- 底部「主窗查看完整释义」→ 唤起主窗并执行完整查询（含词形还原标注）
+- Esc / 点击其他位置自动关闭，15 秒超时兜底；弹窗位置贴近选区、自动钳制在屏幕内
+
+测试：`DISPLAY=:99 python3 tests/test_snip_popup.py`（24 项断言）。
+
+## 快捷键（v0.4，借鉴欧路 HotkeyEngine 分发模式）
+
+| 热键 | 作用 | 生效范围 |
+|---|---|---|
+| **F4** | 截图取词（框选 → 离线 OCR → 自动查词） | 全局（窗口不在前台也能按）+ 应用内 |
+| **Ctrl+Alt+M** | 唤起主窗并聚焦输入框（全选待输入） | 全局（Windows） |
+| **Ctrl+F** | 聚焦输入框 | 应用内，全平台 |
+| **Esc** | 取消选区 / 关闭联想框 | 应用内 |
+
+- 全局热键 Windows 下用 `ctypes` 调 `RegisterHotKey` + `GetMessageW` 实现——
+  **零第三方依赖、零安装**；热键线程独立运行，动作经队列转交 Tk 主线程分发
+- 截图取词触发时先**隐藏主窗**（对标欧路 `HideMainWindowOnSnipCapture`），
+  结束/取消/失败都会恢复，不会截到词典自身
+- Linux/macOS 无统一全局热键 API，自动降级：应用内快捷键照常，状态栏给出提示
+
+测试：`DISPLAY=:99 python3 tests/test_hotkeys.py`（21 项断言：绑定、队列分发、
+隐藏/恢复全链路、失败路径恢复）。
+
+## 查词引擎特性（v0.3，源自欧路引擎的净室借鉴）
+
+设计依据见 `docs/eudic-core-analysis.md`（Craft Anything 对欧路 v26.11.4 的逆向分析）：
+
+- **查询归一化**：小写 + 去重音统一处理（`Café` → `cafe`，借鉴 `StrOpt::normalize`）
+- **词形还原**：查 `running` / `studies` / `knives` 自动还原到 `run` / `study` / `wolf`（借鉴 `AffixMgr` 思想，规则轻量版）
+- **通配符**：`app*`、`*tion`、`c?t`（借鉴 `StrOpt::isWildcardQuery`）
+- **拼写建议**：查不到时按编辑距离给近似词（借鉴 `Hunspell SuggestMgr`）
+- **前缀建议排序**：短词优先，不再是纯字母序（借鉴 `DBIndex::Comparor_Rating`）
+- **词库内容哈希判重**：按文件 SHA-256 识别，改名/搬家不重复导入（借鉴 `DicInfo::calculateHashFromFile`）
+- **大词库懒加载**：MDX/StarDict 只建词索引，释义按需解压读取（借鉴 `DicLibs::deferLoadLib`）
+- **查词历史**：追加式 JSON，底部「历史」窗口可回查/清空（借鉴 `CustomizeSQL` 历史）
 
 ## 文件
 
 - `minidict.py` — Tkinter 界面
-- `dictlib.py` — 查词引擎、词库加载器与「我的单词」数据层
+- `dictlib.py` — 查词引擎、词库加载器（含 MDX/StarDict）与数据层
 - `builtin.csv` — 内置示例词库
 - `我的生词表.csv` — 「我的单词」初始种子（可自行修改）
-- `dicts.json` — 已导入词库的路径记录（运行时生成）
+- `tools/make_test_mdx.py` — 生成最小合法测试 MDX 文件（验证解析器用）
+- `docs/eudic-core-analysis.md` — 欧路核心功能逆向分析与适配评估
+- `dicts.json` — 已导入词库的路径与内容哈希（运行时生成）
 - `mywords.json` — 我的单词收藏列表（运行时生成）
+- `history.json` — 查词历史（运行时生成）
 
 ## 实测验证
 
@@ -60,3 +160,12 @@ python3 minidict.py word     # 启动并直接查 word
 - 我的单词：查词后点「☆ 加入我的单词」→ 按钮变「★ 已在我的单词」，`mywords.json` 持久化 ✅
 - 管理窗口：双击 `ephemeral` → 主窗口显示 `〔我的生词表.csv〕adj. 短暂的，转瞬即逝的`，收藏状态正确同步 ✅
 - 预置：首次启动自动预置 serendipity / ephemeral / resilience，状态栏「我的单词 3 个」✅
+
+### v0.3 引擎升级实测
+
+- 词形还原：GUI 查 `studies` → 「studies → 词形还原：study」+ `〔builtin.csv〕v./n. 学习；研究` ✅
+- 查词历史：查词后 `history.json` 落盘，「历史」窗口显示 `studies (2026-12-03 10:11:06)`，支持回查/清空 ✅
+- MDX 解析：`tools/make_test_mdx.py` 生成 v2/zlib 测试文件 → 查词（大小写无关）、通配 `app*`、前缀、拼写建议、中文反查全部正确 ✅
+- 归一化：`APPLE`/`Café` 与 `apple`/`cafe` 命中一致 ✅
+- 拼写建议：`dctionary` → `dictionary` ✅
+- 内容哈希：同文件改名再导入 → 提示「已存在」不重复导入 ✅

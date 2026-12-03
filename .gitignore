@@ -8,6 +8,9 @@ dicts.json
 # 运行时生成（我的单词收藏，个人数据）
 mywords.json
 
+# 运行时生成（查词历史，个人数据）
+history.json
+
 # 截图与测试产物
 *.png
 run.log
@@ -18,3 +21,9 @@ dicts/
 # 系统文件
 .DS_Store
 Thumbs.db
+vendor/runtime/
+
+# OCR vendor 二进制（180MB，走 GitHub Release 分发，不进 git）
+vendor/wheels/
+vendor/*.zip
+*.zip
