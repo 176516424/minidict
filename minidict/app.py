@@ -2155,9 +2155,61 @@ class MiniDictApp:
         self.text.insert(start, hdr + "\n", "dict")
         self.text.insert(f"{start}+1line", f"  {out}\n\n", "def")
 
+# 单实例互斥量 / 恢复事件（Windows 命名内核对象；进程存活期间持有）
+_MUTEX_NAME = "MiniDict_SingleInstance_Mutex"
+_EVENT_NAME = "MiniDict_Restore_Event"
+
+
+def _single_instance_check() -> bool:
+    """Windows 单实例守卫：已有实例在跑时，给它发恢复信号并返回 True
+    （调用方应立即退出，不再开新窗口）。第二次点击图标/再跑一次
+    minidict.cmd → 已有窗口被唤回前台，而不是重复启动。
+
+    设 MINIDICT_ALLOW_MULTI=1 可绕过（自动化测试/调试用）。
+    非 Windows 平台不做单实例限制。
+    """
+    if sys.platform != "win32" or os.environ.get("MINIDICT_ALLOW_MULTI"):
+        return False
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    k32.CreateMutexW(None, False, _MUTEX_NAME)
+    if ctypes.GetLastError() != 183:         # ERROR_ALREADY_EXISTS
+        return False                         # 我是第一个实例，正常启动
+    evt = k32.OpenEventW(0x0002, False, _EVENT_NAME)   # EVENT_MODIFY_STATE
+    if evt:
+        k32.SetEvent(evt)                    # 通知已有实例唤回主窗
+    return True
+
+
+def _start_restore_listener(root, app):
+    """已有实例侧：轮询单实例恢复事件（auto-reset），收到即唤回主窗。
+    复用 Ctrl+O 的 _show_main——窗口状态变更始终在属主进程内完成，
+    第二个进程只发信号，不跨进程操作任何控件。"""
+    if sys.platform != "win32" or os.environ.get("MINIDICT_ALLOW_MULTI"):
+        return
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    h = k32.CreateEventW(None, False, False, _EVENT_NAME)   # auto-reset
+    if not h:
+        return
+
+    def _poll():
+        try:
+            if k32.WaitForSingleObject(h, 0) == 0:       # WAIT_OBJECT_0
+                app._show_main()
+        except Exception:
+            pass
+        root.after(400, _poll)
+
+    root.after(400, _poll)
+
+
 def main():
+    if _single_instance_check():
+        return
     root = tk.Tk()
     app = MiniDictApp(root)
+    _start_restore_listener(root, app)
     # 命令行查词：python -m minidict [word]
     if len(sys.argv) > 1 and sys.argv[1].strip():
         app.var.set(sys.argv[1].strip())
