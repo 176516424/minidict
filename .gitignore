@@ -5,6 +5,9 @@ __pycache__/
 # 运行时生成（导入词库路径记录，含本机路径）
 dicts.json
 
+# 运行时生成（我的单词收藏，个人数据）
+mywords.json
+
 # 截图与测试产物
 *.png
 run.log
