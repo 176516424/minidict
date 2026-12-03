@@ -30,13 +30,15 @@ HISTORY = os.path.join(ROOT, "history.json")
 HOTKEYS_CFG = os.path.join(ROOT, "hotkeys.json")   # 热键用户配置（可改键）
 SEED = os.path.join(ASSETS, "我的生词表.csv")
 
-# 离线发音：Windows SAPI TTS（优先选英文语音；零第三方依赖）
+# 离线发音：Windows SAPI TTS（按词语言选语音；零第三方依赖）
 PS_EXE = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 TTS_SCRIPT = (
     "Add-Type -AssemblyName System.Speech;"
     "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+    "$p = $env:MDICT_VOICE_PATTERN;"
+    "if (-not $p) { $p = 'en-*' };"
     "$v = $s.GetInstalledVoices() | "
-    "Where-Object { $_.VoiceInfo.Culture.Name -like 'en-*' } | Select-Object -First 1;"
+    "Where-Object { $_.VoiceInfo.Culture.Name -like $p } | Select-Object -First 1;"
     "if ($v) { $s.SelectVoice($v.VoiceInfo.Name) };"
     "$s.Rate = -1;"
     "$s.Speak($env:MDICT_WORD)"
@@ -114,6 +116,7 @@ class MiniDictApp:
         self.history = History(HISTORY)
 
         self.current_word = ""  # 当前查到的词（供收藏）
+        self._speak_after_id = None  # 发音去抖的 after 任务 id
 
         self._build_ui()
         self.entry.focus_set()
@@ -240,12 +243,26 @@ class MiniDictApp:
     def _speak(self):
         word = (self.current_word or "").strip()   # 只读当前词；无当前词不读输入框残留
         if not word:
+            if self._speak_after_id is not None:
+                self.root.after_cancel(self._speak_after_id)
+                self._speak_after_id = None
             return
-        threading.Thread(target=self._speak_worker, args=(word,), daemon=True).start()
+        if self._speak_after_id is not None:
+            self.root.after_cancel(self._speak_after_id)
+
+        def fire():
+            self._speak_after_id = None
+            w = (self.current_word or "").strip()   # 到点重读，只发最后一次
+            if not w:
+                return
+            threading.Thread(target=self._speak_worker, args=(w,), daemon=True).start()
+
+        self._speak_after_id = self.root.after(500, fire)
 
     def _speak_worker(self, word: str):
         try:
-            env = dict(os.environ, MDICT_WORD=word)
+            pattern = "zh-*" if HAS_CJK.search(word) else "en-*"
+            env = dict(os.environ, MDICT_WORD=word, MDICT_VOICE_PATTERN=pattern)
             subprocess.run(
                 [PS_EXE, "-NoProfile", "-NonInteractive", "-Command", TTS_SCRIPT],
                 capture_output=True, timeout=30, env=env,
@@ -412,6 +429,7 @@ class MiniDictApp:
         self.tip_win = None
         self.tip_list = None
         self._tip_items: list[tuple[str, str]] = []  # (显示文本, 选中后填入的词)
+        self._debounce_id = None  # 逐键查询防抖的 after 任务 id
         self.entry.bind("<KeyRelease>", self._on_entry_key)
         self.entry.bind("<Return>", self._on_entry_return)
         self.entry.bind("<Up>", lambda e: (self._tip_move(-1), "break")[1])
@@ -757,6 +775,7 @@ class MiniDictApp:
                     path = self._metas[i]["path"]
                     if not messagebox.askyesno("删除词库", f"从词库列表移除？\n\n{path}\n\n（只移除引用，不删除文件）"):
                         return
+                    self.dicts[i].close()
                     self._metas.pop(i)
                     self.dicts.pop(i)
                     self._save_paths()
@@ -1093,6 +1112,16 @@ class MiniDictApp:
         截图前隐藏主窗（对标欧路 DICT/HideMainWindowOnSnipCapture），防止截到词典自身。"""
         from minidict import ocr as ocrmod
         from minidict import sniplog
+        # 重入保护：从入口起覆盖「请求→遮罩→选区→OCR→回填」全链路。
+        # 绝不 withdraw 主窗——否则用户会看到「程序消失」，且 sniplog.begin()
+        # 会把在飞的 run 顶成悬空 run。
+        if getattr(self, "_snip_inflight", 0) > 0:
+            sniplog.log("capture_ignored", reason="ocr in flight",
+                        inflight=self._snip_inflight)
+            self.msg.config(text="正在识别，请稍候…", foreground="#b14500")
+            return
+        # 先占住 in-flight 再 withdraw：期间 update()/事件循环处理 pending 的 F4 也不会重入
+        self._snip_inflight = 1
         self._snip_run = sniplog.begin()
         sniplog.log("capture_enter", mainwin_visible=self.root.state() != "withdrawn")
         self._pre_snip_visible = self.root.state() != "withdrawn"
@@ -1103,6 +1132,7 @@ class MiniDictApp:
         sniplog.log("runtime", ok=ok, first_load=f"{time.perf_counter() - t0:.3f}s")
         if not ok:
             sniplog.end("runtime unavailable")
+            self._snip_inflight = 0
             self._restore_after_snip()
             self.msg.config(
                 text="OCR 运行库不可用：需 Windows Python 3.11–3.13，或 pip install rapidocr-onnxruntime pillow",
@@ -1112,11 +1142,18 @@ class MiniDictApp:
         # 先拍全屏快照：遮罩显示"冻结的屏幕"而非黑底（对标主流截图工具）
         try:
             self._snip_screen_img = ocrmod.grab_screen(None)
+            _size = getattr(self._snip_screen_img, "size", None)
             sniplog.log("snapshot_ok",
-                        size=f"{self._snip_screen_img.width}x{self._snip_screen_img.height}")
+                        size=f"{_size[0]}x{_size[1]}" if _size
+                        else repr(self._snip_screen_img))
         except Exception as e:
             self._snip_screen_img = None
             sniplog.error("snapshot_fail", exc=e)
+            sniplog.end("snapshot fail")
+            self._snip_inflight = 0
+            self._restore_after_snip()
+            self.msg.config(text="全屏快照失败，请重试", foreground="#c01c28")
+            return
         self._snip_overlay()
 
     @staticmethod
@@ -1200,6 +1237,7 @@ class MiniDictApp:
             sniplog.log("select", canvas_bbox=bbox)
             if bbox[2] - bbox[0] < 4 or bbox[3] - bbox[1] < 4:
                 sniplog.end("selection too small")
+                self._snip_inflight = 0
                 self.msg.config(text="", foreground="#555555")
                 return
             img = getattr(self, "_snip_screen_img", None)
@@ -1230,6 +1268,7 @@ class MiniDictApp:
             ov.destroy()
             self.root.unbind_all("<Escape>")
             self._snip_screen_img = None
+            self._snip_inflight = 0
             sniplog.end("cancelled")
             self._restore_after_snip()
             self.msg.config(text="", foreground="#555555")
@@ -1238,6 +1277,11 @@ class MiniDictApp:
         ov.bind("<Escape>", _cancel)
 
     def _snip_ocr(self, bbox, img=None):
+        """异步入口（签名不变，遮罩层 finish 回调依赖它）。
+
+        UI 线程只画 busy 浮窗 + 启动 worker，然后立刻返回；
+        grab_screen/ocr_text 全在后台线程跑，主线程 _snip_poll 轮询回填。
+        seq 序号保证连续触发时旧结果丢弃，不覆盖新查询。"""
         from minidict import ocr as ocrmod
         from minidict import sniplog
         sniplog.log("ocr_begin", has_prefetched=img is not None)
@@ -1256,30 +1300,69 @@ class MiniDictApp:
                          relief="solid", bd=1).pack()
                 busy.wm_geometry(f"+{(bbox[0] + bbox[2]) // 2 - 55}"
                                  f"+{(bbox[1] + bbox[3]) // 2 - 20}")
-                self.root.update()
+                busy.update_idletasks()   # 只刷空闲绘制，不处理 pending 的 F4 等事件
             except Exception:
                 busy = None
-        try:
-            if img is None:
-                img = ocrmod.grab_screen(bbox)
-            text = ocrmod.ocr_text(img)
-        except Exception as e:
-            sniplog.error("ocr_fail", exc=e)
+        self._snip_seq = getattr(self, "_snip_seq", 0) + 1
+        seq = self._snip_seq
+        # 线程安全：worker 只 append 普通 list（GIL 原子），零 Tk 接触；
+        # 不在 worker 里调 root.after——非主线程向 Tcl 注册回调会 RuntimeError。
+        self._snip_results = getattr(self, "_snip_results", [])
+        # 幂等置位：入口 _snip_capture 已置 1，这里只保证直调场景也有在飞标记，绝不再 +1
+        self._snip_inflight = max(1, getattr(self, "_snip_inflight", 0))
+        if not getattr(self, "_snip_polling", False):
+            self._snip_polling = True
+            self.root.after(60, self._snip_poll)
+
+        def _worker():
+            try:
+                shot = img if img is not None else ocrmod.grab_screen(bbox)
+                text = ocrmod.ocr_text(shot)
+                err = None
+            except Exception as e:
+                sniplog.error("ocr_fail", exc=e)   # 纯文本写入，允许在 worker
+                text, err = None, e
+            self._snip_results.append((seq, bbox, text, err, busy))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _snip_poll(self):
+        """主线程轮询：取后台 OCR 结果逐个回填；还有在飞的继续排下一拍。"""
+        results = getattr(self, "_snip_results", [])
+        self._snip_results = []
+        for item in results:
+            self._snip_finish(*item)
+        if getattr(self, "_snip_inflight", 0) > 0:
+            self.root.after(60, self._snip_poll)
+        else:
+            self._snip_polling = False
+
+    def _snip_finish(self, seq, bbox, text, err, busy):
+        """OCR 结果回填（主线程执行）：busy 必销毁，过期结果丢弃，其余沿用原业务。"""
+        from minidict import sniplog
+        if busy is not None:
+            try:
+                if busy.winfo_exists():
+                    busy.destroy()
+            except Exception:
+                pass
+        # 唯一的结果侧清零点：异常/无文本/过期/成功都先销毁 busy 再减 1
+        self._snip_inflight = max(0, getattr(self, "_snip_inflight", 1) - 1)
+        if seq != getattr(self, "_snip_seq", 0):
+            sniplog.log("ocr_stale", seq=seq, current=getattr(self, "_snip_seq", 0))
+            return
+        if err is not None:
             sniplog.end("ocr error")
             self._restore_after_snip()
-            self.msg.config(text=f"识别失败：{e}", foreground="#c01c28")
+            self.msg.config(text=f"识别失败：{err}", foreground="#c01c28")
             return
-        finally:
-            if busy is not None and busy.winfo_exists():
-                busy.destroy()
         if not text:
             sniplog.end("no text")
             self._restore_after_snip()
             self.msg.config(text="未识别出文字", foreground="#c01c28")
             return
         # 英文整句（≥3 词）走句子模式：词组优先 + 逐词可点；单词/短语直查首词
-        import re as _re
-        tokens = _re.findall(r"[A-Za-z][A-Za-z'-]*", text)
+        tokens = re.findall(r"[A-Za-z][A-Za-z'-]*", text)
         if HAS_CJK.search(text):
             mode = "cjk"
             query = text
@@ -1636,11 +1719,22 @@ class MiniDictApp:
     def _on_entry_key(self, event):
         if event.keysym in ("Return", "Escape", "Up", "Down", "Tab", "Shift_L", "Shift_R"):
             return
+        # 连续击键只安排一次查询（200ms 防抖），联想与查询合并到同一节拍
+        if self._debounce_id is not None:
+            self.root.after_cancel(self._debounce_id)
+        self._debounce_id = self.root.after(200, self._debounced_search)
+
+    def _debounced_search(self):
+        self._debounce_id = None
         # 逐键输入只做即时查询，不写历史（避免 study 拆成 s/st/stu/stud/study 五条）
         self._do_search(record=False)
         self._refresh_tips()
 
     def _on_entry_return(self, event):
+        # 立即查询：先取消 pending，避免随后的防抖回调覆盖本次结果
+        if self._debounce_id is not None:
+            self.root.after_cancel(self._debounce_id)
+            self._debounce_id = None
         if self.tip_win is not None and self.tip_list is not None and self.tip_list.curselection():
             self._tip_accept()
             return
@@ -1744,6 +1838,10 @@ class MiniDictApp:
         return [d for d, m in zip(self.dicts, self._metas) if m.get("enabled", True)]
 
     def _do_search(self, record: bool = True):
+        # 显式查询先取消 pending 防抖，避免随后的防抖回调覆盖本次结果
+        if self._debounce_id is not None:
+            self.root.after_cancel(self._debounce_id)
+            self._debounce_id = None
         word = self.var.get().strip()
         if not word:
             self._show_welcome()

@@ -7,6 +7,7 @@ test_ocr.py — 截图取词（离线 OCR）测试
 """
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -75,6 +76,15 @@ app._metas = [{"enabled": True}, {"enabled": True}]
 root.update_idletasks()
 root.update()
 
+
+def wait_snip():
+    """OCR 已移到后台线程：驱动主线程轮询直到结果回填完毕。"""
+    end = time.time() + 30
+    while getattr(app, "_snip_inflight", 0) > 0 and time.time() < end:
+        root.update()
+        time.sleep(0.01)
+    root.update()
+
 demo = tk.Toplevel(root)
 demo.wm_geometry("800x200+100+100")
 lbl = tk.Label(demo, text="study v./n. study; research",
@@ -86,7 +96,7 @@ root.update()
 # 直接调 _snip_ocr（模拟选区完成后），bbox 覆盖 demo 窗口（文字垂直居中）
 bbox = (100, 100, 900, 300)
 app._snip_ocr(bbox)
-root.update()
+wait_snip()
 entry_text = app.var.get()
 result_head = app.text.get("1.0", "end").strip().split("\n")[0]
 check("截图取词: 输入框填入识别词", entry_text in ("study", "running", "happy", "research"), True)

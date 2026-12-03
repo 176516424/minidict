@@ -5,6 +5,7 @@
 """
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -32,6 +33,15 @@ def check_raises(name, exc_type, fn):
         check(name, "no-raise", exc_type.__name__)
     except exc_type:
         check(name, exc_type.__name__, exc_type.__name__)
+
+
+def wait_snip():
+    """OCR 已移到后台线程：驱动主线程轮询直到结果回填完毕。"""
+    end = time.time() + 5
+    while getattr(app, "_snip_inflight", 0) > 0 and time.time() < end:
+        root.update()
+        time.sleep(0.01)
+    root.update()
 
 
 import tkinter as tk
@@ -143,7 +153,7 @@ app._pre_snip_visible = True
 app.root.withdraw()
 root.update()
 app._snip_ocr((100, 100, 900, 300))
-root.update()
+wait_snip()
 check("OCR 完成后主窗恢复", root.state(), "normal")
 # 输入框完整回填识别原文；查询对象仍是首个词（见下一项断言）
 check("识别结果完整进入输入框", app.var.get(), "study v./n. study; research")
@@ -154,7 +164,7 @@ app._pre_snip_visible = True
 app.root.withdraw()
 root.update()
 app._snip_ocr((0, 0, 2, 2))  # 面积过小 -> 无识别文字
-root.update()
+wait_snip()
 check("OCR 失败后主窗也恢复", root.state(), "normal")
 
 root.destroy()
