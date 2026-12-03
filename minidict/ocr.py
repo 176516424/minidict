@@ -22,6 +22,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 from minidict import ROOT
@@ -154,18 +155,76 @@ def get_engine():
     return _engine
 
 
+def _upscale_small(img, in_run=False, sniplog=None):
+    """小高度选区自适应放大。
+
+    根因（2026-12-03 实测）：文字行高 <32px 时（如 716x50 的选区），
+    rec 归一化到 imgH=48 后字符比例失衡，英文空格 token 全部漏识别
+    （"i met the below issue" -> "imetthebelowissue"）。
+    2x LANCZOS 放大后空格完整恢复，置信度 0.980 -> 0.992。
+
+    规则（2026-12-03 两轮实测标定）：
+    - 单行小字（高 <64px）：放大 ceil(64/h) 倍（2–3 倍），恢复空格
+      （716x50 选区 1x 全粘连 -> 2x 完整，置信度 0.980 -> 0.992）。
+    - 多行小字（高 <200px、行高 ~30px）：1x 同样丢空格
+      （861x139 三行选区 1x 两行粘连 -> 2x 全恢复），统一放大 2 倍。
+    - 放大后最长边不超过 2400（RapidOCR max_side_len=2000 量级）。
+    """
+    try:
+        from PIL import Image  # noqa: F401  # LANCZOS 重采样
+        h = getattr(img, "height", 0)
+        w = getattr(img, "width", 0)
+        if not h or h >= 200:
+            return img, 1
+        if h < 64:
+            scale = min(3, max(2, -(-64 // h)))
+        else:
+            scale = 2
+        if w * scale > 2400 or h * scale > 2400:
+            return img, 1
+        big = img.resize((w * scale, h * scale), Image.LANCZOS)
+        if in_run and sniplog:
+            sniplog.log("upscale", scale=scale, before=f"{w}x{h}",
+                        after=f"{w * scale}x{h * scale}")
+        return big, scale
+    except Exception:
+        return img, 1
+
+
 def ocr_image(img) -> list[tuple[str, float]]:
-    """PIL Image -> [(文本, 置信度)]，按行（y 坐标）排序。"""
+    """PIL Image -> [(文本, 置信度)]，按行（y 坐标）排序。
+
+    日志模式（sniplog）：记录图像尺寸、耗时、逐行文本与置信度，
+    以及送入 OCR 的原始选区图（crops/），便于对照识别质量。
+    """
     engine = get_engine()
+    from minidict import sniplog
+    in_run = sniplog.current() is not None
+    if in_run:
+        sniplog.save_crop(img)
+        sniplog.log("ocr_start",
+                    size=f"{getattr(img, 'width', '?')}x{getattr(img, 'height', '?')}",
+                    mode=getattr(img, "mode", "?"))
+    img, scale = _upscale_small(img, in_run, sniplog)
+    t0 = time.perf_counter()
     result, _ = engine(img)
+    elapsed = time.perf_counter() - t0
     if not result:
+        if in_run:
+            sniplog.log("ocr_empty", elapsed=f"{elapsed:.3f}s", upscale=scale)
         return []
     out = []
     for box, text, score in result:
         y = min(p[1] for p in box)
         out.append((y, text.strip(), float(score)))
     out.sort(key=lambda t: (t[0], t[2]))
-    return [(text, score) for _y, text, score in out if text]
+    lines = [(text, score) for _y, text, score in out if text]
+    if in_run:
+        sniplog.log("ocr_done", elapsed=f"{elapsed:.3f}s",
+                    n_raw=len(result), n_lines=len(lines), upscale=scale)
+        for i, (text, score) in enumerate(lines):
+            sniplog.log(f"ocr_line[{i}]", score=f"{score:.3f}", text=text)
+    return lines
 
 
 def ocr_text(img) -> str:
