@@ -546,23 +546,61 @@ class MiniDictApp:
                 foreground="#c01c28")
             return
         self.status.config(text="拖拽框选要识别的区域，Esc 取消", foreground="#b14500")
+        # 先拍全屏快照：遮罩显示"冻结的屏幕"而非黑底（对标主流截图工具）
+        try:
+            self._snip_screen_img = ocrmod.grab_screen(None)
+        except Exception:
+            self._snip_screen_img = None
         self._snip_overlay()
 
+    @staticmethod
+    def _virtual_screen():
+        """整个虚拟桌面（多显示器）的几何：(x, y, w, h)。Windows 用 GetSystemMetrics，
+        其他平台退回主屏。快照（ImageGrab all_screens=True）与该区域一一对应。"""
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                u = ctypes.windll.user32
+                x, y = u.GetSystemMetrics(76), u.GetSystemMetrics(77)   # SM_X/YPVIRTUALSCREEN
+                w, h = u.GetSystemMetrics(78), u.GetSystemMetrics(79)   # SM_CX/CYVIRTUALSCREEN
+                if w > 0 and h > 0:
+                    return x, y, w, h
+            except Exception:
+                pass
+        return 0, 0, 0, 0
+
     def _snip_overlay(self):
-        import ocr as ocrmod
+        vx, vy, vw, vh = self._virtual_screen()
+        if vw <= 0 or vh <= 0:
+            vx, vy = 0, 0
+            vw, vh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         ov = tk.Toplevel(self.root)
         ov.wm_overrideredirect(True)
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
-        ov.wm_geometry(f"{sw}x{sh}+0+0")
+        ov.wm_geometry(f"{vw}x{vh}+{vx}+{vy}")   # 覆盖全部显示器（负坐标也能铺到左侧屏）
         cv = tk.Canvas(ov, bg="black", cursor="crosshair", highlightthickness=0)
         cv.pack(fill="both", expand=True)
-        cv.create_text(sw // 2, 40, text="拖拽框选要识别的区域（Esc 取消）",
-                       fill="#ffffff", font=("Segoe UI", 14))
         state = {"x0": 0, "y0": 0, "rect": None}
+        # 背景：全屏快照（PIL Image，覆盖虚拟桌面）；抓图失败则退化为半透明遮罩
+        img = getattr(self, "_snip_screen_img", None)
+        if img is not None and hasattr(img, "resize"):
+            from PIL import ImageTk
+            state["bg"] = ImageTk.PhotoImage(img.resize((vw, vh)))  # 引用防 GC
+            cv.create_image(0, 0, image=state["bg"], anchor="nw")
+        else:
+            self._snip_screen_img = None
+            try:
+                ov.attributes("-alpha", 0.35)
+            except Exception:
+                pass
+        # 提示条（深色衬底保证任意背景下可读）
+        cv.create_rectangle(vw // 2 - 230, 24, vw // 2 + 230, 58,
+                            fill="#000000", outline="", stipple="gray50")
+        cv.create_text(vw // 2, 41, text="拖拽框选要识别的区域（Esc 取消）",
+                       fill="#ffffff", font=("Segoe UI", 14))
         ov.lift()
         ov.focus_force()
         ov.grab_set()
+        cv.focus_set()
 
         def on_press(e):
             state["x0"], state["y0"] = e.x, e.y
@@ -574,22 +612,44 @@ class MiniDictApp:
 
         def finish(x1, y1, x2, y2):
             ov.destroy()
+            self.root.unbind_all("<Escape>")
             bbox = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
             if bbox[2] - bbox[0] < 4 or bbox[3] - bbox[1] < 4:
                 self.status.config(text="", foreground="#555555")
                 return
-            self.root.after(150, lambda: self._snip_ocr(bbox))  # 等遮罩消失再抓屏
+            img = getattr(self, "_snip_screen_img", None)
+            if img is not None and hasattr(img, "crop"):
+                # 画布坐标 -> 快照坐标：快照覆盖整个虚拟桌面，线性映射（兼容高 DPI 与多屏）
+                sx = img.width / vw
+                sy = img.height / vh
+                crop = img.crop((int(bbox[0] * sx), int(bbox[1] * sy),
+                                 int(bbox[2] * sx), int(bbox[3] * sy)))
+                self._snip_screen_img = None
+                bbox_screen = (bbox[0] + vx, bbox[1] + vy, bbox[2] + vx, bbox[3] + vy)
+                self.root.after(100, lambda: self._snip_ocr(bbox_screen, crop))
+            else:
+                bbox_screen = (bbox[0] + vx, bbox[1] + vy, bbox[2] + vx, bbox[3] + vy)
+                self.root.after(150, lambda: self._snip_ocr(bbox_screen))  # 等遮罩消失再抓屏
 
         cv.bind("<ButtonPress-1>", on_press)
         cv.bind("<B1-Motion>", on_move)
         cv.bind("<ButtonRelease-1>", lambda e: finish(state["x0"], state["y0"], e.x, e.y))
-        ov.bind("<Escape>", lambda e: (ov.destroy(), self._restore_after_snip(),
-                                       self.status.config(text="", foreground="#555555")))
 
-    def _snip_ocr(self, bbox):
+        def _cancel(e=None):
+            ov.destroy()
+            self.root.unbind_all("<Escape>")
+            self._snip_screen_img = None
+            self._restore_after_snip()
+            self.status.config(text="", foreground="#555555")
+        # bind_all：无论焦点在哪（含遮罩外的窗口），Esc 都能取消遮罩
+        self.root.bind_all("<Escape>", _cancel, add="+")
+        ov.bind("<Escape>", _cancel)
+
+    def _snip_ocr(self, bbox, img=None):
         import ocr as ocrmod
         try:
-            img = ocrmod.grab_screen(bbox)
+            if img is None:
+                img = ocrmod.grab_screen(bbox)
             text = ocrmod.ocr_text(img)
         except Exception as e:
             self._restore_after_snip()
