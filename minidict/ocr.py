@@ -126,6 +126,21 @@ def ensure_runtime() -> bool:
                 for member in zf.namelist():
                     if ".data/" in member:
                         continue
+                    if member.endswith("/"):
+                        # 纯目录条目：文件解压时隐式建目录，无需单独落盘。
+                        # 若不跳过，isfile(目录) 恒 False 会导致每次启动都
+                        # 重复"解压"上百个目录条目（外部删除守卫会拦截）。
+                        continue
+                    # 已存在且同尺寸的文件跳过：重复解压会在运行中的
+                    # MiniDict 实例锁住已加载 .pyd 时 PermissionError
+                    target = os.path.join(cache, member)
+                    try:
+                        if (os.path.isfile(target)
+                                and os.path.getsize(target)
+                                == zf.getinfo(member).file_size):
+                            continue
+                    except OSError:
+                        pass
                     zf.extract(member, cache)
     except Exception:
         return False

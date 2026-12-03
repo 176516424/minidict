@@ -49,15 +49,20 @@ _ready = False            # vendor wheels 解压结果缓存
 _last_dir: str | None = None
 _load_lock = threading.Lock()   # 预加载线程与首个查询线程并发 _load 时防双重构造
 
+_scan_cache: list[tuple[str, str, str]] | None = None   # 模型扫描结果缓存
+_scan_sig: tuple[int, tuple[tuple[str, int, int], ...]] | None = None
+
 
 def reset() -> None:
     """清空单例与状态缓存（测试用；生产代码不需要调用）。"""
-    global _translators, _status, _ready, _last_dir
+    global _translators, _status, _ready, _last_dir, _scan_cache, _scan_sig
     with _load_lock:
         _translators = {}
         _status = None
         _ready = False
         _last_dir = None
+        _scan_cache = None
+        _scan_sig = None
 
 
 def detect_direction(text: str) -> str:
@@ -210,12 +215,43 @@ def _model_direction(model_dir: str, search_base: str) -> tuple[str, str]:
     return "en", "zh"
 
 
+def _scan_signature() -> tuple[int, tuple[tuple[str, int, int], ...]]:
+    """缓存失效签名：models 目录 mtime + *.argosmodel 的 (名, 大小, mtime)。
+
+    用 os.scandir/os.stat 而非 glob.glob，命中缓存时零 glob 调用，
+    也不触碰 zipfile 解压。"""
+    try:
+        models_mtime = os.stat(_MODELS_DIR).st_mtime_ns
+    except OSError:
+        models_mtime = -1
+    archives: list[tuple[str, int, int]] = []
+    try:
+        with os.scandir(_MT_DIR) as entries:
+            for entry in entries:
+                name = entry.name
+                if name.startswith(".") or not name.lower().endswith(".argosmodel"):
+                    continue
+                try:
+                    st = entry.stat()
+                    archives.append((name, st.st_size, st.st_mtime_ns))
+                except OSError:
+                    archives.append((name, -1, -1))
+    except OSError:
+        pass
+    return models_mtime, tuple(sorted(archives))
+
+
 def _scan_models() -> list[tuple[str, str, str]]:
     """扫描 vendor/mt 里可用的模型，返回 [(direction, model_dir, display_name)]。
 
     来源两种：vendor/mt/models/*/<model.bin>（CT2 格式目录）与
     vendor/mt/*.argosmodel（首次自动解压到 installed/）。方向见
-    _model_direction（Argos 包以 metadata.json 为准）。"""
+    _model_direction（Argos 包以 metadata.json 为准）。结果按目录签名缓存，
+    命中时不做 glob/解压；每次返回副本，防外部修改污染缓存。"""
+    global _scan_cache, _scan_sig
+    sig = _scan_signature()
+    if _scan_cache is not None and sig == _scan_sig:
+        return list(_scan_cache)
     out: list[tuple[str, str, str]] = []
     seen: set[str] = set()
 
@@ -245,7 +281,9 @@ def _scan_models() -> list[tuple[str, str, str]]:
         mdir = _first_model_bin(dest)
         if mdir:
             _register(mdir, dest)
-    return out
+    _scan_cache = out
+    _scan_sig = sig
+    return list(out)
 
 
 def model_dirs() -> list[str]:
