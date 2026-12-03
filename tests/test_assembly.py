@@ -183,6 +183,31 @@ try:
     check_true("Hunspell 建议非空且是词表词", bool(sugg) and sugg[0] == "study")
     check_true("Hunspell 建议无单字符垃圾", all(len(s) >= 2 for s in sugg))
 
+    print("== 词性识别（词条头解析 → 句视图着色/注释行标签） ==")
+    pos_f = md.MiniDictApp._pos_from_definition
+    check("Oxford 全词 verb → 动",
+          pos_f("au·thor·ize / ˈɔːθəraɪz / verb [often passive ] to permit"), "动")
+    check("Oxford 全词 noun → 名",
+          pos_f("pol·icy ★ AWL / ˈpɒləsi / noun ( plural pol·icies )"), "名")
+    check("Oxford 全词 adverb → 副",
+          pos_f("not ★ / nɒt ; NAmE nɑːt / adverb"), "副")
+    check("缩写 n. → 名", pos_f("n. 书，书籍；v. 预订"), "名")
+    check("缩写 adj. → 形", pos_f("adj. 准备好的；现成的"), "形")
+    check("exclamation → 叹", pos_f("exclamation 用以礼貌地提出请求"), "叹")
+    check_true("释义正文里的 verbs 不误判",
+               pos_f("used to form the negative of the verbs be, do") == "")
+    check_true("无词性标记的头行返回空",
+               pos_f("is / ɪz ; NAmE ɪz / ☞ be is") == "")
+    pos_cache = getattr(a, "_pos_cache", {})
+    a._pos_cache = {}
+    check("token 词性：hold → 动", a._pos_of_token("hold"), "动")   # 夹具 v. [transitive]
+    check("token 词性：not → 副", a._pos_of_token("not"), "副")
+    check("token 词性：book → 名", a._pos_of_token("book"), "名")   # 夹具 n. 书
+    check("token 词性：ready → 形", a._pos_of_token("ready"), "形")
+    check("token 词性：夹具外词返回空", a._pos_of_token("zzznope"), "")
+    check_true("token 词性缓存生效", "hold" in a._pos_cache)
+    a._pos_cache = pos_cache
+
     root.destroy()
 finally:
     # 还原守卫文件（测试期间写入的历史等全部回滚）

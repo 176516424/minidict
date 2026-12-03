@@ -67,6 +67,31 @@ PHRASE_FILLER = {
 }
 PHRASE_PUNCT = set("()/\\….,;:-—' ")
 
+# 词性识别（句子视图着色 + 注释行小标签）：从词条头部解析，零推断、只用词库数据。
+# Oxford 全词（noun/verb/adjective…）与缩写（n./v./adj.…）两种形态都收；
+# 映射到中文类别。解析只看词条头（首个换行前 ~160 字符），避免释义正文
+# 里的普通单词（如 "the verbs be, do"）造成误判。
+_POS_EN = {
+    "noun": "名", "verb": "动", "adjective": "形", "adverb": "副",
+    "preposition": "介", "pronoun": "代", "conjunction": "连",
+    "determiner": "限", "exclamation": "叹", "interjection": "叹",
+    "modal verb": "动", "number": "数", "prefix": "前缀", "suffix": "后缀",
+}
+_POS_ABBR = {
+    "n": "名", "v": "动", "vi": "动", "vt": "动", "adj": "形", "adv": "副",
+    "prep": "介", "pron": "代", "conj": "连", "det": "限", "num": "数",
+    "int": "叹", "excl": "叹", "interj": "叹", "aux": "动",
+}
+_POS_EN_RE = re.compile(
+    r"\b(noun|verb|adjective|adverb|preposition|pronoun|conjunction"
+    r"|determiner|exclamation|interjection|modal\s+verb|number|prefix|suffix)\b",
+    re.I)
+_POS_ABBR_RE = re.compile(
+    r"(?<![A-Za-z])(n|vt|vi|v|adj|adv|prep|pron|conj|det|num|int|excl|interj|aux)"
+    r"\.(?![A-Za-z])", re.I)
+# 句子视图词性着色（沿用现有蓝绿灰色板）：名=蓝(默认实词色)、动=绿、形/副=紫
+POS_COLOR = {"动": "#26a269", "形": "#7c52c7", "副": "#7c52c7"}
+
 
 class MiniDictApp:
     def __init__(self, root: tk.Tk):
@@ -1782,6 +1807,50 @@ class MiniDictApp:
                 return w
         return word
 
+    @staticmethod
+    def _pos_from_definition(defi: str) -> str:
+        """从词条头部解析词性类别（名/动/形/副/…），解析不出返回 ''。
+        只扫首个换行前 ~160 字符：词性标记总在词条头；Oxford 全词
+        （verb [often passive] / noun ( plural …)）与缩写（n. 书）都认。"""
+        head = defi.split("\n", 1)[0][:160]
+        m_en = _POS_EN_RE.search(head)
+        m_ab = _POS_ABBR_RE.search(head)
+        if m_en and (not m_ab or m_en.start() <= m_ab.start()):
+            return _POS_EN.get(m_en.group(0).lower().replace("  ", " "),
+                               _POS_EN.get(re.sub(r"\s+", " ",
+                                                  m_en.group(0).lower()), ""))
+        if m_ab:
+            return _POS_ABBR.get(m_ab.group(1).lower(), "")
+        return ""
+
+    def _pos_of_token(self, token: str) -> str:
+        """token 的词性类别（带缓存）：经 _lookup_zh 做词形还原后查词库头。
+        未命中/无词性标记返回 ''（渲染时走默认实词色）。"""
+        key = token.lower()
+        cache = getattr(self, "_pos_cache", None)
+        if cache is None:
+            cache = self._pos_cache = {}
+        if key in cache:
+            return cache[key]
+        pos = ""
+        try:
+            hit = self._lookup_zh(token)
+            word = hit[0] if hit else token
+            for d in self._active_dicts():
+                for cand in dict.fromkeys([word, token]):
+                    for e in d.lookup(cand)[:3]:
+                        pos = self._pos_from_definition(e.definition)
+                        if pos:
+                            break
+                    if pos:
+                        break
+                if pos:
+                    break
+        except Exception:
+            pos = ""
+        cache[key] = pos
+        return pos
+
     def _render_assembly(self, word: str, rows, label: str = "组合查询"):
         """多词（2-4 词）未命中词条的**紧凑卡片**：查询只在灰色小标题出现一次，
         不放大标题（输入框已有原句）；行按原句顺序。"""
@@ -1800,13 +1869,18 @@ class MiniDictApp:
         - 底部并列可选整句译文层。"""
         n = len(tokens)
         self.text.insert("end", f"〔{label} · {n} 词〕\n", "dict")
-        # 标题：逐 token 上色——词组成员高亮（可点整组）、实词蓝可点、虚词灰
+        # 标题：逐 token 上色——词组橙高亮、虚词灰、实词按词性着色（可点击）：
+        # 名词蓝（默认实词色）、动词绿、形容/副词紫；色标见标题下的图例行
         phrase = next((w for w, k, _ in rows if k == "词组"), "")
         phr_words = set(phrase.casefold().split()) if phrase else set()
         self.text.tag_config("sv_hl", font=("Segoe UI", 15, "bold"),
                              foreground="#b14500")
         self.text.tag_config("sv_w", font=("Segoe UI", 15),
                              foreground="#1a5fb4")
+        self.text.tag_config("sv_v", font=("Segoe UI", 15),
+                             foreground="#26a269")
+        self.text.tag_config("sv_m", font=("Segoe UI", 15),
+                             foreground="#7c52c7")
         self.text.tag_config("sv_stop", font=("Segoe UI", 15),
                              foreground="#b0b0b0")
         for m in re.finditer(r"[A-Za-z][A-Za-z'-]*", text):
@@ -1823,7 +1897,10 @@ class MiniDictApp:
             elif t.lower() in STOPWORDS:
                 self.text.insert("end", t, "sv_stop")
             else:
-                self.text.insert("end", t, (start, "sv_w"))
+                pos = self._pos_of_token(t)
+                body_tag = ("sv_v" if pos == "动"
+                            else "sv_m" if pos in ("形", "副") else "sv_w")
+                self.text.insert("end", t, (start, body_tag))
                 self.text.tag_bind(start, "<Button-1>",
                                    lambda e, ww=t: self._goto_word(ww))
                 self.text.tag_bind(start, "<Enter>",
@@ -1832,6 +1909,7 @@ class MiniDictApp:
                                    lambda e: self.text.config(cursor=""))
             self.text.insert("end", " ")
         self.text.insert("end", "\n", "def")
+        self._render_pos_legend()
         self.text.insert("end", "─" * 56 + "\n", "dict")
         self.text.insert("end", "整句不是词条；按原句顺序逐词注释"
                                 "（点击任意一行查完整词条）：\n", "dict")
@@ -1851,10 +1929,23 @@ class MiniDictApp:
             self.text.insert("end", "未注释：" + "；".join(note) + "\n\n", "dict")
         self._render_mt_block(text)
 
+    def _render_pos_legend(self):
+        """词性色标图例（句视图标题下）：每个类别用自身颜色渲染一次。"""
+        items = [("名词", "#1a5fb4"), ("动词", "#26a269"),
+                 ("形/副", "#7c52c7"), ("词组", "#b14500"), ("虚词", "#b0b0b0")]
+        for i, (name, color) in enumerate(items):
+            tag = f"lg{i}"
+            self.text.tag_config(tag, font=("Segoe UI", 10), foreground=color)
+            if i:
+                self.text.insert("end", " · ", "dict")
+            self.text.insert("end", name, tag)
+        self.text.insert("end", "\n", "dict")
+
     def _render_assembly_rows(self, rows, mt_source: str | None = None,
                               numbered: bool = False):
         """组装行渲染：每行一个词组/单词 + 短释义，点击查完整词条。
         输入框组合查询与句子视图共用同一套行结构；
+        单词行带词性小标签（〔名〕〔动〕…，来自词条头解析）；
         mt_source 非空时其下追加可选离线整句译文层。"""
         for i, (w, kind, gloss) in enumerate(rows):
             tag = f"asm{i}"
@@ -1865,6 +1956,10 @@ class MiniDictApp:
             self.text.insert("end", w, (tag, "word"))
             if kind == "词组":
                 self.text.insert("end", " 〔词组〕", "dict")
+            else:
+                pos = self._pos_of_token(w)
+                if pos:
+                    self.text.insert("end", f" 〔{pos}〕", "dict")
             self.text.insert("end", f"  —  {gloss}\n", "def")
             self.text.tag_bind(tag, "<Button-1>", lambda e, ww=w: self._goto_word(ww))
             self.text.tag_bind(tag, "<Enter>", lambda e: self.text.config(cursor="hand2"))
