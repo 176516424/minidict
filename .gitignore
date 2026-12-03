@@ -9,6 +9,9 @@ dicts.json
 *.png
 run.log
 
+# 本地转换词库（如 Oxford MDX 转 CSV；词条内容有版权，不得提交）
+dicts/
+
 # 系统文件
 .DS_Store
 Thumbs.db
