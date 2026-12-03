@@ -42,3 +42,6 @@ vendor/mt/wheels/
 vendor/mt/models/
 vendor/mt/installed/
 vendor/mt/*.argosmodel
+
+# 截图取词日志模式（sniplog：文本日志 + crops 选区图）
+logs/
