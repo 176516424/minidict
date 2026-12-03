@@ -6,6 +6,7 @@ MiniDict — 最小词典：只有「查词」「导入词库」「我的单词�
 import csv
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -13,7 +14,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from dictlib import (
-    SimpleDict, Entry, load_dict, load_csv, MyWords,
+    SimpleDict, Entry, load_dict, load_csv, MyWords, HAS_CJK,
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -262,9 +263,10 @@ class MiniDictApp:
         self.text.delete("1.0", "end")
         self.text.insert("1.0", "MiniDict 最小词典\n\n", "word")
         self.text.insert("end", "功能：\n", "def")
-        self.text.insert("end", "  1. 查词 —— 在上方输入单词，即时显示释义\n", "def")
-        self.text.insert("end", "  2. 导入词库 —— 点右下角按钮导入开放格式词库\n", "def")
-        self.text.insert("end", "  3. 我的单词 —— 查到词后点「☆ 加入我的单词」收藏\n\n", "def")
+        self.text.insert("end", "  1. 查词 —— 输入英文单词查释义；输入中文（如「词典」）可反查英文单词\n", "def")
+        self.text.insert("end", "  2. 发音 —— 点「🔊 发音」离线朗读当前单词\n", "def")
+        self.text.insert("end", "  3. 导入词库 —— 点右下角按钮导入开放格式词库\n", "def")
+        self.text.insert("end", "  4. 我的单词 —— 查到词后点「☆ 加入我的单词」收藏\n\n", "def")
         self.text.insert("end", "内置词库已就绪，直接输入单词即可查词。\n", "dict")
 
     def _do_search(self):
@@ -282,12 +284,32 @@ class MiniDictApp:
         if not results:
             self.current_word = ""
             self._update_star()
+            # 中文反查：释义含中文时，去反向索引里找英文词头
+            zh_hits = []
+            if HAS_CJK.search(word):
+                seen = set()
+                for d in self.dicts:
+                    for w, seg in d.search_zh(word, 40):
+                        if w.lower() not in seen:
+                            seen.add(w.lower())
+                            zh_hits.append((w, seg, d.name))
+            self.text.insert("end", f"未找到 “{word}”\n\n", "miss")
+            if zh_hits:
+                self.text.insert("end", f"中文反查（释义含「{word}」的英文词，点击查词）：\n", "dict")
+                for w, seg, dname in zh_hits[:40]:
+                    tag = f"zh{len(zh_hits)}_{w}"
+                    self.text.insert("end", f"  {w}", (tag, "word"))
+                    self.text.insert("end", f"  —  {seg}", "def")
+                    self.text.insert("end", "\n")
+                    self.text.tag_bind(tag, "<Button-1>", lambda e, ww=w: self._goto_word(ww))
+                    self.text.tag_bind(tag, "<Enter>", lambda e: self.text.config(cursor="hand2"))
+                    self.text.tag_bind(tag, "<Leave>", lambda e: self.text.config(cursor=""))
+                self.text.insert("end", "\n")
             # 给前缀提示
             sugg = []
             for d in self.dicts:
                 sugg.extend(d.prefix(word, 8))
             sugg = sorted(set(sugg))[:10]
-            self.text.insert("end", f"未找到 “{word}”\n\n", "miss")
             if sugg:
                 self.text.insert("end", "相似单词：", "dict")
                 self.text.insert("end", "  ".join(sugg) + "\n", "def")
@@ -302,6 +324,11 @@ class MiniDictApp:
             for e in entries:
                 self.text.insert("end", f"  {e.definition}\n", "def")
             self.text.insert("end", "\n")
+
+    def _goto_word(self, word: str):
+        self.var.set(word)
+        self.entry.focus_set()
+        self._do_search()
 
     def _on_import(self):
         path = filedialog.askopenfilename(

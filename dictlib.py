@@ -21,6 +21,11 @@ class Entry:
     extra: dict = field(default_factory=dict)
 
 
+# 中文片段（用于中文反查英文）：连续汉字（允许间隔号），最长 16 字
+CJK_RUN = re.compile(r"[\u4e00-\u9fff][\u4e00-\u9fff·]{0,15}")
+HAS_CJK = re.compile(r"[\u4e00-\u9fff]")
+
+
 class DictBase:
     """词库基类：统一接口 lookup(word) -> list[Entry]。"""
     name = "未命名词库"
@@ -31,18 +36,30 @@ class DictBase:
     def prefix(self, word: str, limit: int = 20) -> list[str]:
         return []
 
+    def search_zh(self, query: str, limit: int = 50) -> list[tuple[str, str]]:
+        """中文反查：query（含中文）-> [(英文词头, 命中的中文片段)]。"""
+        return []
+
     def __len__(self) -> int:
         return 0
 
 
 class SimpleDict(DictBase):
-    """内存词库：word(lower) -> [Entry]。"""
+    """内存词库：word(lower) -> [Entry]，另建中文片段反向索引。"""
     def __init__(self, name: str, entries: list[Entry]):
         self.name = name
         self._data: dict[str, list[Entry]] = {}
         for e in entries:
             self._data.setdefault(e.word.strip().lower(), []).append(e)
         self._keys = sorted(self._data)
+        # 中文反查索引：中文片段 -> [英文词头]（仅收录 ≤16 字片段，覆盖释义与例句译文）
+        self._zh: dict[str, list[str]] = {}
+        for e in entries:
+            for run in set(CJK_RUN.findall(e.definition)):
+                lst = self._zh.setdefault(run, [])
+                if e.word not in lst:
+                    lst.append(e.word)
+        self._zh_keys = sorted(self._zh)
 
     def lookup(self, word: str) -> list[Entry]:
         w = word.strip().lower()
@@ -62,6 +79,30 @@ class SimpleDict(DictBase):
 
     def __len__(self) -> int:
         return sum(len(v) for v in self._data.values())
+
+    def search_zh(self, query: str, limit: int = 50) -> list[tuple[str, str]]:
+        q = query.strip()
+        if not q or not HAS_CJK.search(q):
+            return []
+        out: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        # 1) 精确命中片段
+        for w in self._zh.get(q, []):
+            if w.lower() not in seen:
+                seen.add(w.lower())
+                out.append((w, q))
+                if len(out) >= limit:
+                    return out
+        # 2) 片段子串包含
+        for seg in self._zh_keys:
+            if q in seg:
+                for w in self._zh[seg]:
+                    if w.lower() not in seen:
+                        seen.add(w.lower())
+                        out.append((w, seg))
+                        if len(out) >= limit:
+                            return out
+        return out
 
 
 # ---------- 文本类词库 ----------
