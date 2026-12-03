@@ -1,0 +1,42 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.12', '3.13']
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # 脚本式测试自行 sys.exit，pytest 收集会 INTERNALERROR；逐个直接运行。
+      # vendor/wheels 与 models 是大体积二进制、不入仓库（见 README 分发说明），
+      # 因此跳过依赖 vendor 的 OCR 测试；其余 7 个套件零第三方依赖。
+      - name: Run test suites
+        shell: pwsh
+        run: |
+          $tests = @(
+            'test_affix.py',
+            'test_assembly.py',
+            'test_dictlib.py',
+            'test_hotkeys.py',
+            'test_offline_mt.py',
+            'test_snip_popup.py'
+          )
+          foreach ($t in $tests) {
+            Write-Host "== $t =="
+            python "tests/$t"
+            if ($LASTEXITCODE -ne 0) { throw "$t failed with exit code $LASTEXITCODE" }
+          }
+
+      - name: Compile check
+        shell: pwsh
+        run: python -m py_compile minidict/*.py
