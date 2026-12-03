@@ -170,8 +170,25 @@ class SimpleDict(DictBase):
             return []
         out: list[tuple[str, str]] = []
         seen: set[str] = set()
-        # 1) 精确命中片段
+        # 1) 精确命中片段：按相关性排序——「主释义行命中」在前，「例句译文」噪声沉底。
+        #    Oxford 行式释义里例句译文行以 ◆ 开头：命中点之前同行若出现 ◆，
+        #    说明命中的只是例句的中文翻译，不算主释义。
+        ranked: list[tuple[tuple[float, int, str], str]] = []
         for w in self._zh.get(q, []):
+            best: tuple[float, int, str] | None = None
+            for e in self._data.get(normalize(w), []):
+                for m in re.finditer(re.escape(q), e.definition):
+                    line_start = e.definition.rfind("\n", 0, m.start()) + 1
+                    if "◆" in e.definition[line_start:m.start()]:
+                        continue
+                    cand = (m.start() / max(len(e.definition), 1),
+                            len(e.definition), w)
+                    if best is None or cand < best:
+                        best = cand
+            if best is not None:
+                ranked.append((best, w))
+        ranked.sort(key=lambda x: x[0])
+        for _, w in ranked:
             if w.lower() not in seen:
                 seen.add(w.lower())
                 out.append((w, q))
@@ -179,7 +196,7 @@ class SimpleDict(DictBase):
                     return out
         # 2) 片段子串包含
         for seg in self._zh_keys:
-            if q in seg:
+            if q in seg and seg != q:
                 for w in self._zh[seg]:
                     if w.lower() not in seen:
                         seen.add(w.lower())
