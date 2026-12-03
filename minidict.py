@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""
+MiniDict — 最小词典：只有「查词」「导入词库」「我的单词」三个功能。
+干净实现，不含任何原软件代码或专有词库数据。
+"""
+import csv
+import json
+import os
+import sys
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+
+from dictlib import (
+    SimpleDict, Entry, load_dict, load_csv, MyWords,
+)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BUILTIN = os.path.join(HERE, "builtin.csv")
+CONFIG = os.path.join(HERE, "dicts.json")
+MYWORDS = os.path.join(HERE, "mywords.json")
+SEED = os.path.join(HERE, "我的生词表.csv")
+
+
+class MiniDictApp:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title("MiniDict — 最小词典")
+        self.root.geometry("720x560")
+        self.root.minsize(560, 420)
+
+        self.dicts: list = []
+        self._load_builtin()
+        self._load_saved()
+
+        self.mywords = MyWords(MYWORDS)
+        self._seed_mywords()
+
+        self.current_word = ""  # 当前查到的词（供收藏）
+
+        self._build_ui()
+        self.entry.focus_set()
+
+    # ---------- 词库管理 ----------
+    def _load_builtin(self):
+        if os.path.exists(BUILTIN):
+            self.dicts.append(load_csv(BUILTIN, name="内置词库"))
+
+    def _load_saved(self):
+        if not os.path.exists(CONFIG):
+            return
+        try:
+            with open(CONFIG, "r", encoding="utf-8") as f:
+                paths = json.load(f)
+            for p in paths:
+                self._import_path(p, silent=True)
+        except Exception:
+            pass
+
+    def _save_paths(self):
+        paths = getattr(self, "_paths", [])
+        with open(CONFIG, "w", encoding="utf-8") as f:
+            json.dump(paths, f, ensure_ascii=False, indent=2)
+
+    def _import_path(self, path: str, silent: bool = False):
+        try:
+            d = load_dict(path)
+        except Exception as e:
+            if not silent:
+                messagebox.showerror("导入失败", f"{path}\n\n{e}")
+            return False
+        # 去重：同名同大小不再重复导入
+        key = (os.path.basename(path), os.path.getsize(path))
+        if not hasattr(self, "_seen"):
+            self._seen = set()
+        if key in self._seen:
+            return False
+        self._seen.add(key)
+        self.dicts.append(d)
+        if not hasattr(self, "_paths"):
+            self._paths = []
+        self._paths.append(path)
+        self._save_paths()
+        if not silent:
+            messagebox.showinfo("导入成功", f"已导入：{d.name}\n词条数：{len(d)}")
+            self._refresh_status()
+            self._do_search()
+        return True
+
+    # ---------- 我的单词 ----------
+    def _seed_mywords(self):
+        """首次运行时，把「我的生词表.csv」里的词预置进我的单词。"""
+        if len(self.mywords) > 0 or not os.path.exists(SEED):
+            return
+        try:
+            with open(SEED, "r", encoding="utf-8-sig", newline="") as f:
+                rows = list(csv.reader(f))
+            if rows and rows[0] and rows[0][0].strip().lower() == "word":
+                rows = rows[1:]  # 跳过表头
+            for row in rows:
+                if row and row[0].strip():
+                    self.mywords.add(row[0].strip())
+        except Exception:
+            pass
+
+    def _toggle_star(self):
+        """收藏 / 取消收藏当前查的词。"""
+        if not self.current_word:
+            messagebox.showinfo("提示", "请先查到一个单词，再收藏。")
+            return
+        if self.current_word in self.mywords:
+            self.mywords.remove(self.current_word)
+        else:
+            self.mywords.add(self.current_word)
+        self._update_star()
+        self._refresh_status()
+
+    def _update_star(self):
+        if self.current_word and self.current_word in self.mywords:
+            self.star_btn.configure(text="★ 已在我的单词", style="Starred.TButton")
+        else:
+            self.star_btn.configure(text="☆ 加入我的单词", style="TButton")
+
+    def _open_mywords(self):
+        """我的单词管理窗口。"""
+        win = tk.Toplevel(self.root)
+        win.title("我的单词")
+        win.geometry("420x480")
+        win.transient(self.root)
+        win.grab_set()
+
+        ttk.Label(win, text=f"共 {len(self.mywords)} 个单词", padding=(12, 10, 12, 4)).pack(anchor="w")
+
+        frame = ttk.Frame(win, padding=(12, 0, 12, 0))
+        frame.pack(fill="both", expand=True)
+        lb = tk.Listbox(frame, font=("Segoe UI", 13), activestyle="dotbox")
+        lb.pack(fill="both", expand=True, side="left")
+        sb = ttk.Scrollbar(frame, command=lb.yview)
+        sb.pack(fill="y", side="right")
+        lb.configure(yscrollcommand=sb.set)
+        for w in self.mywords.all():
+            lb.insert("end", w)
+
+        def lookup_sel():
+            sel = lb.curselection()
+            if sel:
+                self.var.set(lb.get(sel[0]))
+                self._do_search()
+                win.destroy()
+
+        def remove_sel():
+            sel = lb.curselection()
+            if not sel:
+                return
+            w = lb.get(sel[0])
+            self.mywords.remove(w)
+            lb.delete(sel[0])
+            ttk.Label(win, text=f"共 {len(self.mywords)} 个单词").pack_forget()
+            if self.current_word == w:
+                self._update_star()
+            self._refresh_status()
+
+        btns = ttk.Frame(win, padding=(12, 8, 12, 12))
+        btns.pack(fill="x")
+        ttk.Button(btns, text="查这个词", command=lookup_sel).pack(side="left")
+        ttk.Button(btns, text="删除", command=remove_sel).pack(side="left", padx=8)
+        ttk.Button(btns, text="关闭", command=win.destroy).pack(side="right")
+        lb.bind("<Double-Button-1>", lambda e: lookup_sel())
+
+    # ---------- UI ----------
+    def _build_ui(self):
+        root = self.root
+
+        # 样式：已收藏状态的按钮
+        style = ttk.Style()
+        style.configure("Starred.TButton", foreground="#c01c28")
+
+        # 先固定底部栏，再让中间区域占满剩余空间（避免 expand 把底栏挤出窗口）
+        bottom = ttk.Frame(root, padding=(14, 6, 14, 12))
+        bottom.pack(fill="x", side="bottom")
+
+        # 顶部：搜索
+        top = ttk.Frame(root, padding=(14, 12, 14, 6))
+        top.pack(fill="x", side="top")
+        self.var = tk.StringVar()
+        self.entry = ttk.Entry(top, textvariable=self.var, font=("Segoe UI", 18))
+        self.entry.pack(fill="x", ipady=6)
+        self.entry.bind("<KeyRelease>", lambda e: self._do_search())
+        self.entry.bind("<Return>", lambda e: self._do_search())
+        btnrow = ttk.Frame(top)
+        btnrow.pack(anchor="e", pady=(6, 0))
+        self.star_btn = ttk.Button(btnrow, text="☆ 加入我的单词", command=self._toggle_star)
+        self.star_btn.pack(side="left")
+        ttk.Button(btnrow, text="查词", command=self._do_search).pack(side="left", padx=8)
+
+        # 中部：结果
+        mid = ttk.Frame(root, padding=(14, 6, 14, 6))
+        mid.pack(fill="both", expand=True)
+        self.text = tk.Text(
+            mid, wrap="word", font=("Segoe UI", 12),
+            bg="#ffffff", fg="#1a1a1a", relief="solid", bd=1,
+            padx=12, pady=10,
+        )
+        self.text.pack(fill="both", expand=True, side="left")
+        scroll = ttk.Scrollbar(mid, command=self.text.yview)
+        scroll.pack(fill="y", side="right")
+        self.text.configure(yscrollcommand=scroll.set)
+        self.text.tag_config("word", font=("Segoe UI", 16, "bold"), foreground="#1a5fb4")
+        self.text.tag_config("dict", foreground="#888888", font=("Segoe UI", 10))
+        self.text.tag_config("def", foreground="#222222")
+        self.text.tag_config("miss", foreground="#c01c28")
+
+        # 底部栏的状态与按钮（bottom 已在顶部创建并固定到底部）
+        self.status = ttk.Label(bottom, text="", foreground="#555555")
+        self.status.pack(side="left")
+        ttk.Button(bottom, text="我的单词", command=self._open_mywords).pack(side="right")
+        ttk.Button(bottom, text="导入词库…", command=self._on_import).pack(side="right", padx=8)
+        self._refresh_status()
+        self._show_welcome()
+
+    def _refresh_status(self):
+        total = sum(len(d) for d in self.dicts)
+        self.status.configure(
+            text=f"词库 {len(self.dicts)} 个 · 词条 {total} 条 · 我的单词 {len(self.mywords)} 个"
+        )
+
+    def _show_welcome(self):
+        self.current_word = ""
+        self._update_star()
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", "MiniDict 最小词典\n\n", "word")
+        self.text.insert("end", "功能：\n", "def")
+        self.text.insert("end", "  1. 查词 —— 在上方输入单词，即时显示释义\n", "def")
+        self.text.insert("end", "  2. 导入词库 —— 点右下角按钮导入开放格式词库\n", "def")
+        self.text.insert("end", "  3. 我的单词 —— 查到词后点「☆ 加入我的单词」收藏\n\n", "def")
+        self.text.insert("end", "内置词库已就绪，直接输入单词即可查词。\n", "dict")
+
+    def _do_search(self):
+        word = self.var.get().strip()
+        if not word:
+            self._show_welcome()
+            return
+        results = []
+        for d in self.dicts:
+            found = d.lookup(word)
+            if found:
+                results.append((d.name, found))
+
+        self.text.delete("1.0", "end")
+        if not results:
+            self.current_word = ""
+            self._update_star()
+            # 给前缀提示
+            sugg = []
+            for d in self.dicts:
+                sugg.extend(d.prefix(word, 8))
+            sugg = sorted(set(sugg))[:10]
+            self.text.insert("end", f"未找到 “{word}”\n\n", "miss")
+            if sugg:
+                self.text.insert("end", "相似单词：", "dict")
+                self.text.insert("end", "  ".join(sugg) + "\n", "def")
+            return
+
+        self.current_word = word
+        self._update_star()
+        self.text.insert("end", word, "word")
+        self.text.insert("end", f"\n\n", "def")
+        for dname, entries in results:
+            self.text.insert("end", f"〔{dname}〕\n", "dict")
+            for e in entries:
+                self.text.insert("end", f"  {e.definition}\n", "def")
+            self.text.insert("end", "\n")
+
+    def _on_import(self):
+        path = filedialog.askopenfilename(
+            title="选择词库文件",
+            filetypes=[
+                ("词库文件", "*.csv *.tsv *.txt *.json *.ifo *.dic"),
+                ("StarDict 索引", "*.idx"),
+                ("所有文件", "*.*"),
+            ],
+        )
+        if path:
+            self._import_path(path)
+
+
+def main():
+    root = tk.Tk()
+    MiniDictApp(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
