@@ -145,7 +145,8 @@ root.update()
 app._snip_ocr((100, 100, 900, 300))
 root.update()
 check("OCR 完成后主窗恢复", root.state(), "normal")
-check("识别结果进入输入框", app.var.get(), "study")
+# 输入框完整回填识别原文；查询对象仍是首个词（见下一项断言）
+check("识别结果完整进入输入框", app.var.get(), "study v./n. study; research")
 check("识别结果已查词", "study" in app.text.get("1.0", "end"), True)
 
 # 失败路径也要恢复主窗

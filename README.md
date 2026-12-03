@@ -1,209 +1,180 @@
 # MiniDict — 最小词典
 
-一个**完全离线**的 Windows 桌面查词程序：查词、生词本、多词库管理、中文反查、
-截图取词、离线发音。基于 Python 标准库 Tkinter，核心功能**零第三方依赖**；
-不打包任何专有/加密词库，词库全部来自用户自备的开放格式文件。
+一个**完全离线**的 Windows 桌面查词程序：查词、词形还原、中文反查、截图取词（离线 OCR）、
+生词本、离线发音与可选离线整句译文。基于 Python 标准库 Tkinter，核心功能**零第三方依赖**；
+不打包任何专有/加密词库，词库全部由用户自备的开放格式文件导入。
 
-## 运行
+---
 
-Windows：双击 `minidict.cmd`（优先用 `pythonw` 启动，不弹黑窗；找不到 `pythonw` 时回退 `python`）。
+## 快速开始
 
-命令行方式：
+**Windows**：双击仓库根目录的 `minidict.cmd`（优先用 `pythonw` 启动，不弹黑窗）。
+
+命令行：
 
 ```bash
-python -m minidict            # 需要图形环境；无显示器时先起 Xvfb 并设 DISPLAY
-python -m minidict word       # 启动并直接查 word
+python -m minidict           # 启动 GUI
+python -m minidict word      # 启动并直接查 word
 ```
 
-沙箱中可用：`Xvfb :99 -screen 0 1440x900x24 &` 然后 `DISPLAY=:99 python -m minidict`。
+需要 Python 3.11–3.13 且带 tkinter；无需 `pip install`，无需构建。
 
-## 功能
+---
 
-### 查词
+## 词库获取（重要）
 
-- 顶部输入框输入单词，即时显示释义（含前缀提示）
-- **查询归一化**：大小写与重音无关（`APPLE` / `Café` 与 `apple` / `cafe` 命中一致）
-- **词形还原**：查 `running` / `studies` / `knives` 自动还原到 `run` / `study` / `wolf`
-- **通配符**：`app*`、`*tion`、`c?t`
-- **拼写建议**：查不到时按相似度给出近似词（`dctionary` → `dictionary`）；
-  装了 RapidFuzz（可选）时走 C++ 加速且多词查询按词集合计分，
-  `please on hold` 不会再近出 `leasehold` 这类整串外形误导
-- **中文反查**：输入「词典」「机缘」等中文，从双解词库的反向索引中列出对应英文词头，
-  主释义命中排前、例句译文噪声沉底，点击即查
-- **词组识别**：多词查询与截图整句自动匹配**最长**词组词条（`feel like` 命中
-  Oxford `feel like sth` 词条，容忍 sth/sb 占位符尾巴；`on the other hand`
-  命中四词词头而非其中的两词组）
-- **组合查询**：输入整句（如 `please on hold`）不是词条时，按「最长已有词组 +
-  剩余实词」分行组装——词组行带多义项短释义（`on hold`：推迟；中断 / 电话接通后
-  等某人接电话），单词行带各自释义；明确标注这是组装推断而非现成释义，
-  点击任意一行查看完整词条
-- **查词历史**：追加式 JSON，底部「历史」窗口可回查/清空
+MiniDict **不随仓库分发任何词库文件**（词条内容有版权）。开箱只有一个 107 词的内置示例库
+`assets/builtin.csv`；要获得完整的牛津双解体验，请自行从另一个仓库下载 Oxford_mdict：
 
-释义排版：义项编号高亮加粗、例句绿色 ◆ 标记并缩进、中文译文灰色独立行、
-SYN/OPP 标签着色、悬挂缩进 + 行距。
+> **Oxford_mdict 下载仓库（占位，待维护者填写实际地址）：**
+> `<<OXFORD_MDICT_GIT_URL>>`
 
-### 词库管理与导入
+步骤：
 
-- 右下角「词库管理」打开列表：勾选/取消勾选切换各词库的启用与停用（停用的词库
-  不参与查询），可导入、移除词库（只移除引用不删文件）
-- 启停状态、词库路径与内容 SHA-256 持久化到 `dicts.json`，重启后自动加载；
-  按内容哈希判重，同文件改名再导入会提示「已存在」
-- 内置词库 `assets/builtin.csv`（107 个常用词）保证开箱可用
+1. 到上面的 Git 地址下载/克隆 `Oxford_mdict` 词库包（通常包含 `.mdx` + `.mdd` 等文件）；
+2. 在 MiniDict 主窗右下角点「词库管理 → 导入词库」，选择 `.mdx` 或包含词库的 `.zip`
+   （zip 会自动解包并逐个导入）；
+3. 导入后勾选启用即可查询。词库路径与 SHA-256 记在 `dicts.json`，下次启动自动加载。
 
-支持的词库格式（解析器均为手写实现，零第三方依赖）：
+请遵守词库自身的许可证与版权要求；MiniDict 只做本地读取，不上传任何词条内容。
 
-| 格式 | 说明 |
-|---|---|
-| CSV / TSV | 第一列单词、第二列释义，可选表头 `word,definition` |
-| JSON | `[{word,definition},…]` 或 `{word: definition}` |
-| TXT | 每行 `word = definition` / `word: definition` / `word<TAB>definition` |
-| StarDict | `.ifo` + `.idx` + `.dict`（支持 `.dict.dz` gzip；释义按需读取） |
-| MDX | `.mdx`（v1/v2，zlib 或无压缩块；释义按需解压，LZO 压缩与加密文件给出明确提示） |
-| Hunspell | `.dic` + `.aff`（词缀规则词库，见下） |
+Hunspell 词形还原数据可另外从
+[LibreOffice dictionaries](https://github.com/LibreOffice/dictionaries) 获取 `en_US.aff` / `en_US.dic`。
 
-### 词缀引擎
+---
 
-`affix.py` 按公开的 Hunspell 词缀文件格式规范实现（零第三方依赖）：
+## 功能一览
 
-- **有验证的词形还原**：查 `studies` → 按 `SFX S y ies [^aeiou]y` 规则反推 `study`，
-  且词根必须在 `.dic` 中带有对应旗标——区别于盲拆规则的噪声候选
-- **前缀 / 后缀 / 跨积**：`unzip → zip`、`unhappiness → happy`（un + ness 跨积）
-- **词族生成**：`happy → happier / happiest / unhappier / unhappiness`
-- **不规则形直查**：`running / wolves / knives` 由 `.dic` 直接收录（与 Hunspell 语义一致）
-- **查询链路**：显示词库优先吃词根 → 盲拆兜底 → 词缀库词形展示
+### 查词与释义排版
 
-词库来源：公开的 Hunspell 词典文件（如
-[LibreOffice dictionaries](https://github.com/LibreOffice/dictionaries) 的
-`en_US.aff` / `en_US.dic`）。通过「词库管理 → 导入词库」选择 `.dic`
-（需同目录有 `.aff`）即可挂载。
+- 即时查词、大小写与重音归一化（`APPLE` / `Café` → `apple` / `cafe`）、通配符（`app*`、`c?t`）
+- **词形还原**：查 `running` / `studies` / `knives` 自动回到 `run` / `study` / `wolf`；
+  有 Hunspell 词缀库时按规则验证还原，无词缀库时盲拆兜底
+- **拼写建议**：`dctionary` → `dictionary`；多词按词集合计分，避免整串外形误导
+- **中文反查**：输入「词典」列出释义含该中文的英文词头，主释义优先；一次性反向索引 +
+  空闲预热，中文查询从秒级降到几十毫秒
+- **词组优先**：多词查询与截图整句匹配最长词组词条（`on the other hand` 优先于 `on hold`）
+- **组合查询**：整句不是词条时，按「最长词组 + 剩余实词」逐行组装，短释义在侧，
+  明确标注“组装推断”，点任意行查完整词条
+- **句视图**：≥5 词走专门的整句视图——原句作标题（词组橙色高亮、虚词灰、名词蓝、
+  动词绿、形/副紫），逐词注释按原句位置编号，词性图例只在句视图出现；
+  **点词进详情后，详情顶部有「← 返回整句」链接可回退原查询**
+- Oxford 式分层排版：词头/音标/词性/义项/中文独立行/例句 ◆ 绿标/SYN-OPP 着色，
+  多词库结果按库分节，空态与未找到有明确提示
+- 查词历史（`history.json`）可在底部窗口回查/清空
 
-### 输入联想
+### 词库管理
 
-输入框下实时弹出候选列表：
+支持 CSV / TSV / JSON / TXT / StarDict（`.ifo/.idx/.dict[.dz]`）/ MDX（v1/v2，
+zlib 或无压缩块；LZO 与加密文件给出明确提示）/ Hunspell（`.dic` + `.aff`）。
+MDX 只建词索引、释义按需解压，大词库不整本进内存；MDX 碎片条目会自动重组后再渲染。
 
-- **英文输入 → 前缀联想**：跨显示词库聚合，短词优先
-- **中文输入 → 中文释义联想**：输入「学习」即时联想出释义含「学习」的英文词
-  （`learn — 学习`、`study — 学习`），来自各词库 `search_zh` 反向索引
-- 键盘操作：↑/↓ 选择、Enter 查询选中词、Esc 关闭；鼠标点击同样生效
-- Hunspell 词缀库只做词形还原，不参与联想候选
+勾选/取消切换启用状态、导入/移除词库（只移除引用，不删源文件）；按内容哈希判重。
+
+### 输入联想与生词本
+
+英文输入按前缀跨库联想，中文输入按释义反查联想；↑/↓ 选择、Enter 查询、Esc 关闭。
+查到词后点「☆」收藏，右下角「我的单词」可回查（`mywords.json`，首次运行预置种子词表）。
 
 ### 截图取词（离线 OCR）
 
-点「📷 截图取词」或按 **F4** → 全屏遮罩拖拽框选（显示冻结的屏幕快照）→
-离线 OCR → 识别文本进查词管线。
+点「📷 截图取词」或按 **F4** → 全屏遮罩拖拽框选（背景是冻结的屏幕快照）→ 离线 OCR →
+识别文本进查词管线。
 
-- **OCR 引擎**：开源 **RapidOCR**（PaddleOCR 模型 + ONNX Runtime，中英文混合识别），
-  **完全离线，无云端调用**
-- **零安装**：OCR 运行库（win_amd64 wheel，覆盖 Windows Python 3.11/3.13，约 172MB）
-  不进 git（体积原因），从 GitHub Release 下载 `minidict-v0.7-vendor-part1.zip` +
-  `part2.zip`，解压到项目目录 `vendor/wheels/` 下（首次使用自动解压到 `vendor/runtime/`
-  并直接从项目内 import）——不联网、不进 site-packages、不需要任何安装命令；
-  项目目录只读时回退到 `%LOCALAPPDATA%\MiniDict\ocr_runtime`。
-  若已 pip 安装 `rapidocr-onnxruntime`，无 vendor 也可直接用
-- **多显示器 + 高 DPI**：遮罩覆盖整个虚拟桌面（双屏均可框选）；画布逻辑坐标与
-  快照物理像素按比例线性映射，Windows 高 DPI 缩放（如 150%）下选区不错位
-- **英文整句 → 句子模式**（≥3 词）：原句展示 + 与组合查询同一套行结构
-  （词组短释义 + 剩余实词短释义，点击任意一行查完整词条）；
-  单词/短语照旧直查；中文识别结果整段进中文反查
-- **取词弹窗**：识别完成后在框选位置原地弹出结果小窗——顶部识别原文 +
-  一键「复制原文」，词组置顶、逐词中文释义；Esc / 点击其他位置自动关闭，
-  15 秒超时兜底，弹窗位置贴近选区、自动钳制在屏幕内
-- 截图取词触发时先**隐藏主窗**，结束/取消/失败都会恢复，不会截到词典自身
-- 屏幕抓取：PIL.ImageGrab（Windows/macOS 原生；Linux X11 需 Pillow 带 xcb，
-  失败自动回退 `scrot` / ImageMagick `import`）
+- **RapidOCR**（PaddleOCR 模型 + ONNX Runtime）纯本地识别，零云端调用。
+  OCR 运行库作为 win_amd64 wheel 从 GitHub Release 下载，放 `vendor/wheels/` 后首次使用
+  自动解压到 `vendor/runtime/`；也可直接 `pip install rapidocr-onnxruntime pillow`。
+  不进 `site-packages`，项目目录只读时回退 `%LOCALAPPDATA%`。
+- **小字自适应放大**：选区高度不足时先高质量放大再识别，修复英文空格漏识别
+  （`imetthebelowissue…` → `i met the below issue…`）。
+- **多显示器 / 高 DPI**：遮罩覆盖整个虚拟桌面，画布逻辑坐标与快照物理像素按比例映射；
+  取词弹窗按选区所在屏钳制，不会从副屏被拉回主屏。遮罩背景用 LANCZOS 降采样保持清晰；
+  背景生成失败自动降级为半透明遮罩，Esc 永远可退出。
+- **识别后**：≥3 词英文进句子视图（词组/逐词注释 + 可选整句译文），单词/短语直查首词；
+  输入框完整显示识别原文；框选位置原地弹出结果小窗（原文 + 一键复制 + 逐词释义，
+  Esc / 失焦 / 15 秒超时自动关闭）。
+- **日志模式**（排障用，恒开）：`logs/snip/snip-YYYYMMDD.log` 逐次记录运行库加载、
+  快照、选区坐标与缩放、OCR 逐行文本与置信度、放大倍数、查询决策与耗时；
+  `logs/snip/crops/` 保存最近 20 张送入 OCR 的选区图。两者均不进 git。
+  Tk 回调异常也会把完整堆栈写进该日志，主窗隐藏时自动恢复，避免“假退出”。
 
-### 离线发音
+### 发音与离线译文
 
-查词后点「🔊 发音」朗读当前单词。使用 Windows 自带 SAPI TTS
-（优先英文语音，如 Microsoft Zira），**完全离线**，零依赖。
-
-### 可选离线整句译文
-
-组合查询与截图整句视图的注释行之下，可再并列一层「整句译文」：
-
-- **可选打包，核心不依赖**：用 CTranslate2（MIT）在 CPU/int8 上跑
-  OPUS-MT / Argos 的 en→zh 模型（约 67–80MB）；模型与推理库放在
-  `vendor/mt/`（wheels 首次使用自动解压，不联网、不进 site-packages），
-  缺失时译文层整体不显示，查词与组装照常可用
-- **两层并列，互不覆盖**：词库组装的词组/单词注释行完整保留，
-  译文仅作为额外参考块附加其下，标注「离线模型，仅供参考」
-- 放置路径、SHA-256 校验、许可证见 `vendor/mt/README.md` 与
-  `vendor/mt/NOTICE.md`
+- 发音：Windows SAPI TTS（优先英文语音），离线、零依赖。
+- 可选整句译文：CTranslate2 + Argos OPUS-MT 模型，支持 **英→中 / 中→英** 双向懒加载；
+  模型与 wheels 放 `vendor/mt/`（体积大，不进 git，见 `vendor/mt/README.md` 与 `NOTICE.md`）。
+  缺失时译文层整块隐藏，查词与组装照常可用；译文标注“离线模型，仅供参考”，
+  与词库组装行并列不覆盖。
 
 ### 快捷键
 
-| 热键（默认，可配置） | 作用 | 生效范围 |
+| 热键（默认，可配置） | 作用 | 范围 |
 |---|---|---|
-| **F4** | 截图取词（框选 → 离线 OCR → 自动查词） | 全局（窗口不在前台也能按）+ 应用内 |
-| **Ctrl+O** | 唤起主窗并聚焦输入框（全选待输入） | 全局（Windows） |
-| **Ctrl+F** | 聚焦输入框 | 应用内，全平台（固定） |
-| **Esc** | 取消选区 / 关闭联想框 | 应用内 |
+| **F4** | 截图取词 | 全局 + 应用内 |
+| **Ctrl+O** | 唤起主窗并聚焦输入框 | 全局（Windows） |
+| **Ctrl+F** | 聚焦输入框 | 应用内 |
+| **Esc** | 取消选区 / 关闭弹窗 / 关联想框 | 应用内 |
 
-**热键可配置**：主窗右下角「快捷键」打开设置，点「修改」后直接按下新组合键
-（需含 Ctrl/Alt/Win 修饰键，或为 F1-F24）。配置持久化到 `hotkeys.json`；
-换绑即时生效（应用内 + 全局一起换），新键被其他程序占用时自动回退并提示。
+右下角「快捷键」可改绑（需含 Ctrl/Alt/Win 或 F1–F24），配置存 `hotkeys.json`。
+全局热键 Windows 用 `RegisterHotKey` + `GetMessageW`（零依赖），其他平台自动降级为应用内快捷键。
 
-- 全局热键 Windows 下用 `ctypes` 调 `RegisterHotKey` + `GetMessageW` 实现——
-  零第三方依赖、零安装；热键线程独立运行，动作经队列转交 Tk 主线程分发；
-  重配置经 `WM_QUIT` 停旧线程后重新注册
-- Linux/macOS 无统一全局热键 API，自动降级：应用内快捷键照常，状态栏给出提示
-
-### 我的单词（生词本）
-
-- 查到词后点「☆ 加入我的单词」收藏（再点一次取消）
-- 点右下角「我的单词」打开列表：**双击单词**或「查这个词」直接回主窗口查释义，「删除」移除
-- 收藏列表持久化到 `mywords.json`
-- 首次运行自动把 `assets/我的生词表.csv` 里的词预置为初始生词
+---
 
 ## 测试
 
-测试为可独立运行的脚本（非 pytest 收集式），在仓库根目录执行：
+脚本式测试（非 pytest 收集式），在仓库根目录直接运行：
 
 ```bash
-python tests/test_affix.py        # 29 项：词缀引擎全链路 + 真实 en_US 回归
-python tests/test_hotkeys.py      # 21 项：热键绑定、队列分发、隐藏/恢复全链路
-python tests/test_tips.py         # 11 项：输入联想（需图形环境 DISPLAY=:99）
-python tests/test_ocr.py          # 7 项：OCR 查词链路（需图形环境 + OCR 运行库）
-python tests/test_assembly.py     # 31 项：组合查询/最长词组/句视图一致（自带夹具，无需大词库）
-python tests/test_offline_mt.py   # 10 项：离线译文层降级与并列渲染（假翻译器，无需真实模型）
-python tests/test_ocr_vendor.py   # 25 项：vendor wheel 选包矩阵/解压/导入
-python tests/test_snip_popup.py   # 24 项：取词弹窗（需图形环境）
+python tests/test_affix.py         # 词缀引擎 + 真实 en_US 回归
+python tests/test_assembly.py      # 组合查询 / 词组 / 句视图 / 词性着色 / 返回导航
+python tests/test_dictlib.py       # 词库解析细节
+python tests/test_hotkeys.py       # 热键绑定、队列分发、截图恢复
+python tests/test_offline_mt.py    # 双向离线译文层降级与并列渲染（假翻译器）
+python tests/test_ocr_vendor.py    # vendor wheel 选包矩阵 / 解压 / 导入
+python tests/test_snip_popup.py    # 取词弹窗（需图形环境）
+python tests/test_tips.py          # 输入联想（需图形环境）
+python tests/test_ocr.py           # OCR 查词链路（需图形环境 + OCR 运行库）
 ```
+
+Linux / 无头环境先起 `Xvfb :99 -screen 0 1440x900x24 &` 并设 `DISPLAY=:99`。
+
+最近一轮结果：affix 29、assembly 57、dictlib 5、hotkeys 38、offline_mt 23、
+ocr_vendor 24、snip_popup 24 全部通过；tips / ocr 在无头环境跳过。
+
+---
 
 ## 项目结构
 
 ```
-minidict/                      # 仓库根
-├── minidict/                  # 应用包
-│   ├── app.py                 #   主程序：Tkinter 界面 + 截图取词 + 句子模式 + TTS 发音
-│   ├── dictlib.py             #   查词引擎：词库加载 / 归一化 / 中文反查 / MDX·StarDict / 历史·生词
-│   ├── affix.py               #   Hunspell 词缀引擎（词形还原 / 词族）
-│   ├── fuzzy.py               #   模糊匹配层（RapidFuzz 可选加速，difflib 回退）
-│   ├── offline_mt.py          #   可选离线英译中（CTranslate2，vendor/mt 发现与降级）
-│   ├── hotkeys.py             #   全局热键（F4 截图取词，Windows）
-│   └── ocr.py                 #   离线 OCR（RapidOCR，vendor wheels 零安装）
-├── minidict.cmd               # Windows 双击启动器（pythonw -m minidict）
-├── assets/                    # 随程序分发的数据文件
-│   ├── builtin.csv            #   内置示例词库
-│   └── 我的生词表.csv          #   「我的单词」初始种子（可自行修改）
-├── tests/                     # 脚本式测试：python tests/test_xxx.py 直接运行
-├── tools/                     # 辅助脚本（make_test_mdx.py 生成测试 MDX）
-├── docs/                      # 设计文档
-├── vendor/                    # OCR 运行库 wheels（本地，不进 git，见上方下载说明）
-├── dicts/                     # 本地词库（不进 git：Oxford 等词条内容有版权）
-├── dicts.json                 # 已导入词库路径与 SHA-256（运行时生成，不进 git）
-├── mywords.json               # 我的单词收藏（运行时生成，不进 git）
-├── history.json               # 查词历史（运行时生成，不进 git）
-└── hotkeys.json               # 热键用户配置（运行时生成，不进 git）
+minidict/
+├── minidict/
+│   ├── app.py           # Tkinter 界面、查词/句视图、截图取词、弹窗、发音
+│   ├── dictlib.py       # 词库加载、归一化、中文反查、MDX/StarDict、历史/生词
+│   ├── affix.py         # Hunspell 词缀引擎
+│   ├── fuzzy.py         # 模糊匹配（RapidFuzz 可选）
+│   ├── offline_mt.py    # 双向离线译文（CTranslate2，vendor/mt）
+│   ├── hotkeys.py       # 全局热键（Windows）
+│   ├── ocr.py           # 离线 OCR + 小字放大
+│   └── sniplog.py       # 截图取词日志模式（文本日志 + 选区图）
+├── minidict.cmd         # Windows 启动器
+├── assets/              # 内置示例词库与生词种子
+├── tests/               # 脚本式测试
+├── tools/               # 辅助脚本
+├── docs/                # 设计/对比文档
+├── vendor/              # OCR 与翻译运行库、模型（不进 git）
+├── dicts/               # 用户导入的词库（不进 git）
+├── logs/                # 截图日志与选区图（不进 git）
+└── *.json               # 运行时配置/历史/生词（不进 git）
 ```
 
-数据与代码分离：`assets/`、`vendor/`、`dicts/` 与运行时 JSON 都在仓库根，
-包内只放代码；路径统一由 `minidict/__init__.py` 的 `ROOT` 派生。
-不采用 `src/` 布局——双击启动器直接在仓库根 `pythonw -m minidict`，
-无需安装即可运行（见 `pyproject.toml` 注释）。
+代码与数据分离：路径统一由 `minidict/__init__.py` 的 `ROOT` 派生；不采用 `src/` 布局，
+clone 后直接双击启动器即可运行。
 
-## 版权说明
+---
 
-- 本项目代码不含任何第三方软件代码
-- 词典数据不随仓库分发：`dicts/` 下的本地词库（如 Oxford 系列）词条内容
-  版权归出版社所有，请自行准备开放格式词库文件
+## 版权与免责
+
+- 本项目代码为净室实现，不含任何第三方软件代码。
+- **不分发任何词库文件**：Oxford_mdict 等词库的词条内容版权归其权利人所有，
+  请从合法来源获取并遵守对应许可证；MiniDict 仅在本机读取用户自备的词库。
+- OCR / 翻译运行库与模型的许可证见 `vendor/mt/NOTICE.md` 及相关 Release 说明。
