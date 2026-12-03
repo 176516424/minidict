@@ -387,7 +387,9 @@ _HTML_TAG = re.compile(r"<[^>]+>")
 def _mdx_html_to_text(s: str) -> str:
     """MDX 词条多为 HTML 片段，转成 MiniDict 文本渲染器友好的多行文本。"""
     s = _HTML_BR.sub("\n", s)
-    s = _HTML_TAG.sub("", s)
+    # 剥标签时以空格占位（<i>put</i> her 剥成 puther 是丢词 bug），随后压缩多空格
+    s = _HTML_TAG.sub(" ", s)
+    s = re.sub(r" {2,}", " ", s)
     for a, b in (("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'),
                  ("&nbsp;", " "), ("&#39;", "'"), ("&amp;", "&")):
         s = s.replace(a, b)
@@ -530,13 +532,16 @@ class MdxDict(DictBase):
         f.read(self._num_w)   # record_block_info_size（跳过）
         f.read(self._num_w)   # record_block_size（跳过）
         self._rec_blocks = []  # (文件偏移, comp_size, 解压后起始偏移, 解压后长度)
+        # 记录区布局：4×8 字节头 → 连续的 info 表（num_blocks 对 comp/decomp）
+        # → 紧接的块数据。info 表内不能按 comp 跳步（早期实现误把表当数据，
+        # 第 2 块起偏移全飞，lookup 报 seek 溢出）。
+        sizes = [(self._read_number(f), self._read_number(f)) for _ in range(num_blocks)]
+        data_off = f.tell()                      # 第一个块数据的文件偏移
         decomp_base = 0
-        for _ in range(num_blocks):
-            comp = self._read_number(f)
-            decomp = self._read_number(f)
-            self._rec_blocks.append((f.tell(), comp, decomp_base, decomp))
+        for comp, decomp in sizes:
+            self._rec_blocks.append((data_off, comp, decomp_base, decomp))
+            data_off += comp
             decomp_base += decomp
-            f.seek(comp, 1)
 
     def _read_record(self, start: int, end: int) -> str:
         self._build_record_map()

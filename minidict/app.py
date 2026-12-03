@@ -7,6 +7,7 @@ import csv
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -121,7 +122,47 @@ class MiniDictApp:
         with open(CONFIG, "w", encoding="utf-8") as f:
             json.dump(self._metas, f, ensure_ascii=False, indent=2)
 
+    @staticmethod
+    def _zip_dict_files(path: str) -> list[str]:
+        """zip 词库包：把内含的词典文件解到 dicts/<包名>/ 下，返回可加载的词典路径。
+        词典格式（.mdx/.ifo）返回加载，.mdd/.css 等资源文件一并解出备用。"""
+        import zipfile
+        out: list[str] = []
+        dest = os.path.join(ROOT, "dicts", os.path.splitext(os.path.basename(path))[0])
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                base = os.path.basename(info.filename)
+                if not base or base.startswith("._"):     # 跳过目录与 macOS 元数据
+                    continue
+                ext = os.path.splitext(base)[1].lower()
+                if ext not in (".mdx", ".ifo", ".mdd", ".css"):
+                    continue
+                os.makedirs(dest, exist_ok=True)
+                target = os.path.join(dest, base)
+                if not os.path.exists(target):
+                    with z.open(info) as src, open(target, "wb") as f:
+                        shutil.copyfileobj(src, f)
+                if ext in (".mdx", ".ifo"):
+                    out.append(target)
+        return out
+
     def _import_path(self, path: str, silent: bool = False, enabled: bool = True) -> bool:
+        # zip 词库包（如 Oxford_mdict.zip：mdx + mdd + css）：解包后逐个导入
+        if path.lower().endswith(".zip"):
+            files = self._zip_dict_files(path)
+            if not files:
+                if not silent:
+                    messagebox.showerror("导入失败", f"{path}\n\n压缩包里没有找到词典文件（.mdx/.ifo）")
+                return False
+            ok = sum(self._import_path(p, silent=True, enabled=enabled) for p in files)
+            if not silent:
+                if ok:
+                    messagebox.showinfo("导入成功", f"已从压缩包导入 {ok} 个词库")
+                    self._refresh_status()
+                    self._do_search()
+                else:
+                    messagebox.showinfo("已存在", "压缩包内的词库都已导入过")
+            return ok > 0
         # 内容哈希判重（借鉴欧路 DicInfo：按文件 SHA-256 识别，改名/搬家不重复导入）
         try:
             fhash = file_hash(path)
@@ -600,7 +641,7 @@ class MiniDictApp:
                 title="选择词库文件",
                 filetypes=[
                     ("词库文件", "*.csv *.tsv *.txt *.json *.ifo *.dic *.mdx"),
-                    ("MDX 词典", "*.mdx"),
+                    ("MDX 词典包", "*.zip *.mdx"),
                     ("StarDict 索引", "*.idx"),
                     ("所有文件", "*.*"),
                 ],
