@@ -1,157 +1,187 @@
-# MiniDict — 最小词典
+# MiniDict — 完全离线的 Windows 桌面词典
 
-一个**完全离线**的 Windows 桌面查词程序：查词、词形还原、中文反查、截图取词（离线 OCR）、
-生词本、离线发音与可选离线整句译文。基于 Python 标准库 Tkinter，核心功能**零第三方依赖**；
-不打包任何专有/加密词库，词库全部由用户自备的开放格式文件导入。
+> **一句话**：把你自己的词库变成一台本地词典——查词、屏幕取词、整句解读、生词收藏，
+> 全程离线、不上传、无广告。
 
----
+MiniDict 是给**英语阅读者**做的桌面工具。它不绑定任何特定词库，也不在仓库里附带词条；
+你导入什么词库，就查什么内容。核心功能基于 Python 标准库，带 tkinter 的 Python 3 即可运行。
 
-## 版本说明
-
-当前版本：**v0.3.0**（2026-12-03 · 稳定性与性能专项）。
-
-采用语义化版本 `vMAJOR.MINOR.PATCH`；尚未发布正式版（`MAJOR = 0`），因此 `MINOR` 递增代表
-一批用户可见功能，`PATCH` 递增代表缺陷修复。本仓库暂不打 git tag，版本以本文档为准。
-
-| 版本 | 日期 | 主要内容 |
-|---|---|---|
-| **v0.3.0** | 2026-12-03 | 稳定性与性能专项：中文反查全量索引、OCR 异步化、截图日志、SQLite 查询日志、app.py 拆分 |
-| v0.2.0 | 2026-12-03 | 功能成型：双向离线翻译、截图取词、词条分层排版、词性着色、单实例 |
-| v0.1.0 | 2026-11 | 初始版本：零依赖词典内核、StarDict/MDX、历史/生词、全局热键、离线发音 |
-
-逐项变更见 [CHANGELOG.md](CHANGELOG.md)。说明：词库版本（如 Oxford_mdict 的版本）由词库
-自身维护，与上表的应用版本无关。
+**当前版本 v0.3.0**（2026-12-03） · 支持 Windows + Python 3.11–3.13 · [查看更新记录](CHANGELOG.md)
 
 ---
 
-## 快速开始
+## 为什么选 MiniDict
 
-**Windows**：双击仓库根目录的 `minidict.cmd`（优先用 `pythonw` 启动，不弹黑窗）。
+| 你在意什么 | MiniDict 怎么做 |
+|---|---|
+| **隐私** | 查词、OCR、翻译全部在本机完成；查询记录只写进本地 `queries.db`，不联网、不上传 |
+| **省心** | 核心功能零第三方依赖，无需 `pip install`、无需构建，双击即可启动 |
+| **词库自由** | 支持 CSV / TSV / JSON / TXT / StarDict / MDX / Hunspell，导入你自己的词库 |
+| **读得懂** | Oxford 式分层排版：词头、音标、词性、义项、例句、中文各归其位 |
+| **不止查单词** | 截图取词 + 词组优先 + 句子视图 + 可选离线整句译文，长句也能拆开看 |
 
-命令行：
+✅ 截图取词、发音、生词本、历史、热键改绑都已内置
+⚠️ **词库需要你自己准备**：仓库只内置 107 词示例库，完整体验请导入 Oxford_mdict（见下方）
+
+---
+
+## 30 秒开始
+
+### 1. 启动
+
+**Windows**：双击仓库根目录的 `minidict.cmd`。启动器会自动挑选带 tkinter 的 Python
+（优先 `C:\Python312\pythonw.exe`，其次 PATH 中的 `pythonw` / `python`），不弹黑窗。
+
+命令行启动：
 
 ```bash
-python -m minidict           # 启动 GUI
-python -m minidict word      # 启动并直接查 word
+python -m minidict           # 打开主窗
+python -m minidict word      # 打开并直接查 word
 ```
 
-需要 Python 3.11–3.13 且带 tkinter；无需 `pip install`，无需构建。
+**系统要求**：Windows、Python 3.11–3.13 且包含 tkinter。无需安装依赖、无需构建。
 
----
+### 2. 导入词库（首次必做）
 
-## 词库获取（重要）
-
-MiniDict **不随仓库分发任何词库文件**（词条内容有版权）。开箱只有一个 107 词的内置示例库
-`assets/builtin.csv`；要获得完整的牛津双解体验，请自行从另一个仓库下载 Oxford_mdict：
+MiniDict **不随仓库分发任何词库文件**（词条内容有版权）。开箱只有 107 词示例库
+`assets/builtin.csv`。要获得完整的牛津双解体验：
 
 > **Oxford_mdict 下载仓库（占位，待维护者填写实际地址）：**
 > `<<OXFORD_MDICT_GIT_URL>>`
 
-步骤：
-
-1. 到上面的 Git 地址下载/克隆 `Oxford_mdict` 词库包（通常包含 `.mdx` + `.mdd` 等文件）；
-2. 在 MiniDict 主窗右下角点「词库管理 → 导入词库」，选择 `.mdx` 或包含词库的 `.zip`
+1. 从上面的 Git 地址下载/克隆 `Oxford_mdict` 词库包（通常含 `.mdx` + `.mdd`）；
+2. 主窗右下角点「词库管理 → 导入词库」，选择 `.mdx` 或包含词库的 `.zip`
    （zip 会自动解包并逐个导入）；
-3. 导入后勾选启用即可查询。词库路径与 SHA-256 记在 `dicts.json`，下次启动自动加载。
+3. 勾选启用即可查询。词库路径与 SHA-256 记在 `dicts.json`，下次启动自动加载。
 
-请遵守词库自身的许可证与版权要求；MiniDict 只做本地读取，不上传任何词条内容。
+请遵守词库自身的许可证与版权要求；MiniDict 只在本机读取，不上传任何词条内容。
 
-Hunspell 词形还原数据可另外从
-[LibreOffice dictionaries](https://github.com/LibreOffice/dictionaries) 获取 `en_US.aff` / `en_US.dic`。
+词形还原还想更准？可另外从 [LibreOffice dictionaries](https://github.com/LibreOffice/dictionaries)
+获取 `en_US.aff` / `en_US.dic` 一并导入。
+
+### 3. 第一次查词
+
+在输入框键入 `running` → 回车。你会看到词形还原提示、词典词头、音标与分层释义。
+按 **F4** 可以框选屏幕上的任意文字直接取词。
 
 ---
 
-## 功能一览
+## 功能地图
+
+按你想做的事找功能：
+
+| 我想… | 用这个 | 效果示例 |
+|---|---|---|
+| 查单词及变体 | 词形还原 | `running → run`、`studies → study`、`knives → wolf` |
+| 查拼写不确定/写错的词 | 拼写建议 | `dctionary → dictionary` |
+| 用中文找英文词 | 中文反查 | 输入「词典」列出释义含该中文的英文词头 |
+| 查词组 | 最长词组优先 | `on the other hand` 优先于 `on hold` |
+| 看懂一整句 | 组合查询 / 句视图 | 按「最长词组 + 剩余实词」逐行组装，词性着色、逐词可点 |
+| 从屏幕/图片取词 | 截图取词（F4） | 框选文字 → 离线 OCR → 自动进查词管线 |
+| 记生词 | ☆ 加入我的单词 | 点词头收藏，右下角「我的单词」回查 |
+| 听发音 | 🔊 发音 | Windows SAPI 离线朗读当前词 |
+| 翻译整句 | 可选离线译文 | 英→中 / 中→英，模型缺失时自动隐藏 |
+| 分析自己的查词习惯 | 查询日志导出 | 导出 JSONL 喂给 AI 做统计（见下方） |
 
 ### 查词与释义排版
 
-- 即时查词、大小写与重音归一化（`APPLE` / `Café` → `apple` / `cafe`）、通配符（`app*`、`c?t`）
-- **词形还原**：查 `running` / `studies` / `knives` 自动回到 `run` / `study` / `wolf`；
-  有 Hunspell 词缀库时按规则验证还原，无词缀库时盲拆兜底
-- **拼写建议**：`dctionary` → `dictionary`；多词按词集合计分，避免整串外形误导
-- **中文反查**：输入「词典」列出释义含该中文的英文词头，主释义优先；一次性反向索引 +
-  空闲预热，中文查询从秒级降到几十毫秒
-- **词组优先**：多词查询与截图整句匹配最长词组词条（`on the other hand` 优先于 `on hold`）
-- **组合查询**：整句不是词条时，按「最长词组 + 剩余实词」逐行组装，短释义在侧，
-  明确标注“组装推断”，点任意行查完整词条
-- **句视图**：≥5 词走专门的整句视图——原句作标题（词组橙色高亮、虚词灰、名词蓝、
-  动词绿、形/副紫），逐词注释按原句位置编号，词性图例只在句视图出现；
-  **点词进详情后，详情顶部有「← 返回整句」链接可回退原查询**
-- Oxford 式分层排版：词典词头（间隔点次要色）与词性、词库名同行，音标独占一行
-  （UK/NAmE 按 `;` 拆段后各自包 `/…/`）；义项/中文独立行/例句 ◆ 绿标/SYN-OPP 着色，
-  多词库结果按库分节，空态与未找到有明确提示
-- 查词历史（`history.json`）可在底部窗口回查/清空；窗口宽度 ≤560px 时自动隐藏热键提示，
-  底部历史/快捷键/我的单词/词库管理四按钮保持原序且不被挤出可视区
-
-### 可选加速（simplemma / RapidFuzz / symspellpy）
-
-三个第三方库都是可选增强：simplemma 在无 Hunspell 词缀库时兜底词形还原，RapidFuzz 加速模糊
-建议，symspellpy 补拼写建议与 OCR 粘连串分词。它们从 `vendor/wheels/` 的 wheel 按需解压到
-运行缓存后加载，不 `pip install`、不进 `site-packages`、wheel 不进 git；任何一库缺失时自动
-退回内置零依赖路径（盲拆 / difflib / 空建议），行为与现在完全一致。
-
-### 词库管理
-
-支持 CSV / TSV / JSON / TXT / StarDict（`.ifo/.idx/.dict[.dz]`）/ MDX（v1/v2，
-zlib 或无压缩块；LZO 与加密文件给出明确提示）/ Hunspell（`.dic` + `.aff`）。
-MDX 只建词索引、释义按需解压，大词库不整本进内存；MDX 碎片条目会自动重组后再渲染。
-
-勾选/取消切换启用状态、导入/移除词库（只移除引用，不删源文件）；按内容哈希判重。
-
-### 输入联想与生词本
-
-英文输入按前缀跨库联想，中文输入按释义反查联想；↑/↓ 选择、Enter 查询、Esc 关闭。
-查到词后点「☆」收藏，右下角「我的单词」可回查（`mywords.json`，首次运行预置种子词表）。
+- 即时查词、大小写与重音归一化（`APPLE` / `Café` → `apple` / `cafe`）、通配符（`app*`、`c?t`）。
+- **词形还原**：有 Hunspell 词缀库时按规则验证还原，无词缀库时盲拆兜底；
+  可选 simplemma 进一步兜底（见「个性化设置」）。
+- **中文反查**：一次性建立全量反向索引并空闲预热，中文查询从秒级降到几十毫秒。
+- **组合查询**：整句不是词条时按原句顺序逐行组装，明确标注“组装推断”，点任意行查完整词条。
+- **句视图**（≥5 词）：原句作标题，词组橙色高亮、虚词灰、名词蓝、动词绿、形/副紫，
+  逐词注释按位置编号，词性图例只在句视图出现；点词进详情后，顶部有「← 返回整句」可回退。
+- **Oxford 式排版**：词典词头（间隔点次要色）与词性、词库名同行，音标独占一行
+  （UK/NAmE 按 `;` 拆段后各自包 `/…/`）；义项、中文、例句分层渲染，多词库按库分节。
 
 ### 截图取词（离线 OCR）
 
-点搜索行「查词」右侧的次要按钮「📷 截图取词」或按 **F4** → 全屏遮罩拖拽框选（背景是冻结的屏幕快照）→ 离线 OCR →
-识别文本进查词管线。
+点搜索行「查词」右侧的次要按钮「📷 截图取词」或按 **F4** → 全屏遮罩拖拽框选
+（背景是冻结的屏幕快照）→ 离线 OCR → 识别文本进查词管线。
 
-- **RapidOCR**（PaddleOCR 模型 + ONNX Runtime）纯本地识别，零云端调用。
-  OCR 运行库作为 win_amd64 wheel 从 GitHub Release 下载，放 `vendor/wheels/` 后首次使用
-  自动解压到 `vendor/runtime/`；也可直接 `pip install rapidocr-onnxruntime pillow`。
-  不进 `site-packages`，项目目录只读时回退 `%LOCALAPPDATA%`。
+- **完全本地**：RapidOCR（PaddleOCR 模型 + ONNX Runtime）识别，零云端调用。
+  运行库作为 win_amd64 wheel 放 `vendor/wheels/` 后首次使用自动解压到 `vendor/runtime/`；
+  也可 `pip install rapidocr-onnxruntime pillow`。
 - **小字自适应放大**：选区高度不足时先高质量放大再识别，修复英文空格漏识别
   （`imetthebelowissue…` → `i met the below issue…`）。
-- **多显示器 / 高 DPI**：遮罩覆盖整个虚拟桌面，画布逻辑坐标与快照物理像素按比例映射；
-  取词弹窗按选区所在屏钳制，不会从副屏被拉回主屏。遮罩背景用 LANCZOS 降采样保持清晰；
-  背景生成失败自动降级为半透明遮罩，Esc 永远可退出。
-- **识别后**：≥3 词英文进句子视图（词组/逐词注释 + 可选整句译文），单词/短语直查首词；
-  输入框完整显示识别原文；框选位置原地弹出结果小窗（原文 + 一键复制 + 逐词释义，
-  Esc / 失焦 / 15 秒超时自动关闭）。
-- **日志模式**（排障用，恒开）：`logs/snip/snip-YYYYMMDD.log` 逐次记录运行库加载、
-  快照、选区坐标与缩放、OCR 逐行文本与置信度、放大倍数、查询决策与耗时；
-  `logs/snip/crops/` 保存最近 20 张送入 OCR 的选区图。两者均不进 git。
-  Tk 回调异常也会把完整堆栈写进该日志，主窗隐藏时自动恢复，避免“假退出”。
+- **多显示器 / 高 DPI**：遮罩覆盖整个虚拟桌面，坐标按比例映射；结果弹窗按选区所在屏钳制，
+  不会从副屏被拉回主屏；遮罩背景用 LANCZOS 降采样保持清晰，生成失败自动降级，Esc 永远可退出。
+- **识别后**：≥3 词英文进句子视图，单词/短语直查首词；输入框完整显示识别原文；
+  框选位置原地弹出结果小窗（原文 + 一键复制 + 逐词释义，Esc / 失焦 / 15 秒超时关闭）。
+- **排障日志**（恒开）：`logs/snip/snip-YYYYMMDD.log` 逐次记录运行库加载、选区坐标、
+  OCR 逐行文本与置信度、放大倍数、查询决策与耗时；`logs/snip/crops/` 保存最近 20 张选区图。
 
-### 发音与离线译文
+### 生词本、历史与联想
 
-- 发音：Windows SAPI TTS（优先英文语音），离线、零依赖。
-- 可选整句译文：CTranslate2 + Argos OPUS-MT 模型，支持 **英→中 / 中→英** 双向懒加载；
-  模型与 wheels 放 `vendor/mt/`（体积大，不进 git，见 `vendor/mt/README.md` 与 `NOTICE.md`）。
-  缺失时译文层整块隐藏，查词与组装照常可用；译文标注“离线模型，仅供参考”，
-  与词库组装行并列不覆盖。
+- 输入联想：英文按前缀跨库联想，中文按释义反查联想；↑/↓ 选择、Enter 查询、Esc 关闭。
+- 查词历史（`history.json`）可在底部窗口回查/清空；生词本（`mywords.json`）首次运行预置种子词表。
+- 窗口宽度 ≤560px 时自动隐藏热键提示，底部「历史 / 快捷键 / 我的单词 / 词库管理」四按钮保持原序。
 
-### 快捷键
+---
+
+## 界面速览
+
+| 区域 | 内容 |
+|---|---|
+| **搜索区** | 输入框 + 查词按钮 + 截图取词（次要样式），截图不再独占一行 |
+| **结果区** | 查询词标题行（右侧发音 / 收藏）→ 词典词头行（词性 + 词库名）→ 音标行 → 释义分层 |
+| **底栏** | 左侧统计与瞬时消息，右侧四个功能按钮；窄窗下省略热键提示 |
+
+---
+
+## 快捷键
 
 | 热键（默认，可配置） | 作用 | 范围 |
 |---|---|---|
 | **F4** | 截图取词 | 全局 + 应用内 |
 | **Ctrl+O** | 唤起主窗并聚焦输入框 | 全局（Windows） |
 | **Ctrl+F** | 聚焦输入框 | 应用内 |
-| **Esc** | 取消选区 / 关闭弹窗 / 关联想框 | 应用内 |
+| **Esc** | 取消选区 / 关闭弹窗 / 关闭联想框 | 应用内 |
 
 右下角「快捷键」可改绑（需含 Ctrl/Alt/Win 或 F1–F24），配置存 `hotkeys.json`。
-全局热键 Windows 用 `RegisterHotKey` + `GetMessageW`（零依赖），其他平台自动降级为应用内快捷键。
+全局热键在 Windows 用 `RegisterHotKey` + `GetMessageW` 实现（零依赖），其他平台自动降级为应用内快捷键。
 
 ---
 
-## 查询数据分析（给 AI 喂数据）
+## 个性化设置
 
-每次查词都会把结构化记录写进本机 SQLite `queries.db`（**个人数据，不进 git**），
-供后续导出给 AI 做行为分析——例如找出高频查词、翻译方向偏好、命中率短板。
-日志是旁路：写库失败静默跳过，绝不影响查词。
+### 可选加速库（不需要 pip install）
+
+simplemma / RapidFuzz / symspellpy 是三个可选增强：
+
+| 库 | 解决什么 | 缺失时 |
+|---|---|---|
+| simplemma | 无 Hunspell 词缀库时兜底词形还原 | 回退盲拆 |
+| RapidFuzz | 加速模糊匹配建议 | 回退 difflib |
+| symspellpy | 补拼写建议与 OCR 粘连串分词 | 回退空建议 |
+
+它们从 `vendor/wheels/` 的 wheel 按需解压到运行缓存后加载，不进 `site-packages`、wheel 不进 git；
+任何一库缺失都会静默降级，核心查词行为不变。
+
+### 离线整句译文
+
+CTranslate2 + Argos OPUS-MT 模型支持英→中 / 中→英双向懒加载。模型与 wheels 放 `vendor/mt/`
+（体积大，不进 git，见 `vendor/mt/README.md` 与 `NOTICE.md`）。模型缺失时译文层整块隐藏，
+查词与组装照常可用；译文标注“离线模型，仅供参考”，与词库组装行并列不覆盖。
+
+---
+
+## 你的数据
+
+MiniDict 的所有数据都留在本机。以下文件都**不进 git**：
+
+| 文件 | 内容 | 用途 |
+|---|---|---|
+| `dicts.json` | 词库路径与哈希 | 下次启动自动加载词库 |
+| `history.json` / `mywords.json` | 查词历史 / 生词本 | 回查与复习 |
+| `queries.db` | 结构化查询日志 | 导出给 AI 分析（见下） |
+| `logs/snip/` | 截图日志与选区图 | OCR 排障 |
+
+### 把查词记录导出给 AI 分析
+
+每次查词都会旁路写入本机 SQLite `queries.db`；写库失败静默跳过，绝不影响查词。
+默认上限 10 万条，超出自动删最旧。
 
 字段（`queries` 表）：
 
@@ -166,7 +196,7 @@ MDX 只建词索引、释义按需解压，大词库不整本进内存；MDX 碎
 | `elapsed_ms` | 查询耗时 |
 | `session` | 启动会话标识（同一次运行相同，便于分组） |
 
-导出工具：
+导出命令：
 
 ```bash
 python tools/export_queries.py                       # 打印统计摘要（默认）
@@ -176,17 +206,65 @@ python tools/export_queries.py --since 2026-12-03T00:00:00 --out today.jsonl
 python tools/export_queries.py --fmt csv --out q.csv --stats-out summary.json
 ```
 
-JSONL 每行一条记录，可直接作为上下文喂给 AI。分析 prompt 示例：
+JSONL 每行一条记录，可直接作为上下文喂给 AI。示例 prompt：
 
 > 以下是我的查词记录（JSONL）。请统计最常查的 20 个词、中文反查占比、
 > 命中率低的查询及其可能原因，并建议我应该重点补哪些词库。
 
-数据量上限默认 10 万条，超出后自动删最旧的；如需调整，改 `QueryLog(max_rows=...)`。
-清空记录可在 Python 里调 `QueryLog(path).clear()`。
+如需调整上限，改 `QueryLog(max_rows=...)`；清空记录可在 Python 里调 `QueryLog(path).clear()`。
 
 ---
 
-## 测试
+## 常见问题
+
+**双击 `minidict.cmd` 没反应？**
+需要带 tkinter 的 Python 3。启动器会依次尝试已知安装和 PATH 中的解释器并验证 tkinter；
+都找不到时会弹窗提示。也可手动运行 `python -m minidict` 看报错。
+
+**查不到词？**
+先在「词库管理」确认词库已导入且勾选启用。查词支持大小写与重音归一化及通配符；
+单词查不到时会给出词形还原提示与拼写建议。
+
+**截图取词识别不准？**
+选区尽量贴合文字；小字会自动放大。OCR 运行库缺失时功能不可用，请检查 `vendor/wheels/`；
+逐次识别详情见 `logs/snip/` 日志。
+
+**截图时画面变糊或黑屏？**
+遮罩背景是冻结快照经 LANCZOS 降采样生成，属正常现象；生成失败会自动降级为半透明遮罩，
+Esc 随时退出。若异常退出，堆栈会写入截图日志且主窗自动恢复。
+
+**发音没声音？**
+发音使用 Windows SAPI TTS，依赖系统已安装的语音；只朗读当前查询词，不读输入框残留文本。
+
+**看不到整句译文？**
+离线译文是可选层，模型缺失时整块隐藏，这是预期降级，不影响查词。
+
+**窗口太窄按钮挤不下？**
+宽度 ≤560px 时自动隐藏热键提示，保证四个功能按钮不被挤掉。
+
+---
+
+## 版本说明
+
+当前版本：**v0.3.0**（2026-12-03 · 稳定性与性能专项）。
+
+采用语义化版本 `vMAJOR.MINOR.PATCH`；尚未发布正式版（`MAJOR = 0`），因此 `MINOR` 递增代表
+一批用户可见功能，`PATCH` 递增代表缺陷修复。本仓库暂不打 git tag，版本以本文档为准。
+
+| 版本 | 日期 | 主要内容 |
+|---|---|---|
+| **v0.3.0** | 2026-12-03 | 稳定性与性能专项：中文反查全量索引、OCR 异步化、截图日志、SQLite 查询日志、可选库加速、UI 增强 |
+| v0.2.0 | 2026-12-03 | 功能成型：双向离线翻译、截图取词、词条分层排版、词性着色、单实例 |
+| v0.1.0 | 2026-11 | 初始版本：零依赖词典内核、StarDict/MDX、历史/生词、全局热键、离线发音 |
+
+逐项变更见 [CHANGELOG.md](CHANGELOG.md)。词库版本（如 Oxford_mdict 的版本）由词库自身维护，
+与上表的应用版本无关。
+
+---
+
+## 给开发者
+
+### 测试
 
 脚本式测试（非 pytest 收集式），在仓库根目录直接运行：
 
@@ -197,33 +275,33 @@ python tests/test_dictlib.py       # 词库解析细节
 python tests/test_hotkeys.py       # 热键绑定、队列分发、截图恢复
 python tests/test_offline_mt.py    # 双向离线译文层降级与并列渲染（假翻译器）
 python tests/test_ocr_vendor.py    # vendor wheel 选包矩阵 / 解压 / 导入
-python tests/test_querylog.py      # SQLite 查询行为日志（写入/统计/导出/并发/降级）
+python tests/test_querylog.py      # SQLite 查询行为日志
+python tests/test_optional.py      # 可选库加载与缺库降级
 python tests/test_snip_popup.py    # 取词弹窗（需图形环境）
 python tests/test_tips.py          # 输入联想（需图形环境）
 python tests/test_ocr.py           # OCR 查词链路（需图形环境 + OCR 运行库）
 ```
 
-Linux / 无头环境先起 `Xvfb :99 -screen 0 1440x900x24 &` 并设 `DISPLAY=:99`。
+最近一轮结果：**281 项通过、0 失败**（affix 29 / assembly 88 / dictlib 15 / hotkeys 38 /
+offline_mt 23 / ocr_vendor 24 / querylog 38 / optional 26），GUI 冒烟通过。
+CI 在 Windows + Python 3.11 / 3.12 / 3.13 上逐个运行零依赖测试套件。
 
-最近一轮结果：affix 29、assembly 57、dictlib 15、hotkeys 38、offline_mt 23、
-ocr_vendor 24、querylog 38、snip_popup 24 全部通过；tips / ocr 在无头环境跳过。
-
----
-
-## 项目结构
+### 项目结构
 
 ```
 minidict/
 ├── minidict/
-│   ├── app.py           # Tkinter 主窗装配、查询管线、热键、发音
-│   ├── dictlib.py       # 词库加载、归一化、中文反查、MDX/StarDict、历史/生词
+│   ├── app.py           # 主窗装配、查询管线、热键、发音
+│   ├── dictlib.py       # 词库加载、归一化、中文反查、MDX/StarDict
 │   ├── affix.py         # Hunspell 词缀引擎
 │   ├── fuzzy.py         # 模糊匹配（RapidFuzz 可选）
+│   ├── lemma.py         # 词形还原 / 拼写建议 / 粘连串分词（可选库封装）
+│   ├── optional.py      # 可选库 wheel 选择与降级加载
 │   ├── offline_mt.py    # 双向离线译文（CTranslate2，vendor/mt）
 │   ├── hotkeys.py       # 全局热键（Windows）
 │   ├── ocr.py           # 离线 OCR + 小字放大
-│   ├── sniplog.py       # 截图取词日志模式（文本日志 + 选区图）
-│   ├── querylog.py      # SQLite 查询行为日志（导出给 AI 分析）
+│   ├── sniplog.py       # 截图取词日志
+│   ├── querylog.py      # SQLite 查询行为日志
 │   ├── snip.py          # 截图取词链路 mixin
 │   ├── subwindows.py    # 词库/历史/生词副窗 mixin
 │   ├── render.py        # 词条分层排版 mixin
@@ -231,12 +309,10 @@ minidict/
 ├── minidict.cmd         # Windows 启动器
 ├── assets/              # 内置示例词库与生词种子
 ├── tests/               # 脚本式测试
-├── tools/               # 辅助脚本
+├── tools/               # 辅助脚本（查询日志导出等）
 ├── docs/                # 设计/对比文档
 ├── vendor/              # OCR 与翻译运行库、模型（不进 git）
-├── dicts/               # 用户导入的词库（不进 git）
-├── logs/                # 截图日志与选区图（不进 git）
-└── *.json               # 运行时配置/历史/生词（不进 git）
+└── *.json / dicts/ / logs/ / queries.db*   # 运行时数据（不进 git）
 ```
 
 代码与数据分离：路径统一由 `minidict/__init__.py` 的 `ROOT` 派生；不采用 `src/` 布局，
@@ -244,7 +320,7 @@ clone 后直接双击启动器即可运行。
 
 ---
 
-## 版权与免责
+## 许可与免责
 
 - 本项目代码为净室实现，不含任何第三方软件代码。
 - **不分发任何词库文件**：Oxford_mdict 等词库的词条内容版权归其权利人所有，
