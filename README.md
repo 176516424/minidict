@@ -87,7 +87,9 @@ python3 minidict.py word     # 启动并直接查 word
   并直接从项目内 import）—— 不联网、不进 site-packages、不需要任何安装命令；
   项目目录只读时回退到 `%LOCALAPPDATA%\MiniDict\ocr_runtime`。
   若已 pip 安装 `rapidocr-onnxruntime`，无 vendor 也可直接用
-- 英文识别结果取首个词查词；中文识别结果整段进中文反查
+- 英文整句（≥3 词）进**句子模式**：n-gram 词组优先（`feel like` 命中 Oxford
+  `feel like sth` 词条，容忍 sth/sb 占位符尾巴），原句 + 词组 + 实义词逐个可点击查词，
+  虚词（I/a/the…）自动淡化；单词/短语照旧直查首词；中文识别结果整段进中文反查
 - 屏幕抓取：PIL.ImageGrab（Windows/macOS 原生；Linux X11 需 Pillow 带 xcb，失败自动回退
   `scrot` / ImageMagick `import`）
 - Linux 开发环境（vendor 内是 Windows 二进制无法加载）：回退 pip 安装的

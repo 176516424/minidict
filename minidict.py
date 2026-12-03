@@ -42,6 +42,22 @@ SENSE_LINE = re.compile(r"^(\d+)[ ]+(★[ ]*)?(.*)$", re.S)
 LABEL_LINE = ("SYN", "OPP", "PHRASAL", "SEE", "USAGE")
 CN_GLYPH = re.compile(r"[\u4e00-\u9fff]")
 
+# 截图整句模式：虚词淡化（不作为自动主查询，但仍可点击查词）
+STOPWORDS = {
+    "i", "me", "my", "we", "us", "our", "you", "your", "he", "him", "his",
+    "she", "her", "it", "its", "they", "them", "their", "a", "an", "the",
+    "and", "or", "but", "so", "if", "of", "to", "in", "on", "at", "by",
+    "for", "with", "from", "is", "am", "are", "was", "were", "be", "been",
+    "being", "do", "does", "did", "that", "this", "these", "those", "there",
+}
+
+# 词组匹配：Oxford 词头里的占位符与标点（feel like sth / feel like sth/like doing sth）
+PHRASE_FILLER = {
+    "sth", "sb", "sbf", "doing", "like", "your", "one's", "it", "that",
+    "to", "up", "down", "in", "on", "off", "out", "away", "back", "each", "other",
+}
+PHRASE_PUNCT = set("()/\\….,;:-—' ")
+
 
 class MiniDictApp:
     def __init__(self, root: tk.Tk):
@@ -659,10 +675,19 @@ class MiniDictApp:
             self._restore_after_snip()
             self.status.config(text="未识别出文字", foreground="#c01c28")
             return
-        # 英文取首个词进查词管线；含中文则整段进（走中文反查）
+        # 英文整句（≥3 词）走句子模式：词组优先 + 逐词可点；单词/短语直查首词
         import re as _re
         tokens = _re.findall(r"[A-Za-z][A-Za-z'-]*", text)
-        query = text if HAS_CJK.search(text) else (tokens[0] if tokens else "")
+        if HAS_CJK.search(text):
+            query = text
+        elif len(tokens) >= 3:
+            self._restore_after_snip()
+            self.status.config(text=f"识别到句子：{text[:40]}", foreground="#555555")
+            self._show_sentence(text, tokens)
+            self._snip_popup(bbox, text, tokens)
+            return
+        else:
+            query = tokens[0] if tokens else ""
         if not query:
             self._restore_after_snip()
             self.status.config(text=f"识别到：{text[:40]}", foreground="#555555")
@@ -936,6 +961,10 @@ class MiniDictApp:
         if not word:
             self._show_welcome()
             return
+        self._render_results(word, record=record)
+
+    def _render_results(self, word: str, record: bool = True, clear: bool = True):
+        """查 word 并渲染结果；clear=False 时不清屏（句子模式下接在句视图后面）。"""
         # 查找顺序（借鉴欧路：显示词库吃词根，Hunspell 词缀库兜底）：
         # 1) 显示词库直查  2) 词缀引擎还原词根后回查显示词库
         # 3) 盲拆规则兜底  4) 词缀库自身的词形还原/词族展示
@@ -946,6 +975,8 @@ class MiniDictApp:
         results = []
         for d in display:
             found = d.lookup(word)
+            if not found and " " in word:
+                found = self._phrase_entries(d, word)  # 词组占位符匹配
             if found:
                 results.append((d.name, found))
 
@@ -972,7 +1003,8 @@ class MiniDictApp:
                 if found:
                     results.append((d.name, found))
 
-        self.text.delete("1.0", "end")
+        if clear:
+            self.text.delete("1.0", "end")
         if not results:
             self.current_word = ""
             self._update_star()
@@ -1030,6 +1062,82 @@ class MiniDictApp:
         self.var.set(word)
         self.entry.focus_set()
         self._do_search()
+
+    # ---------- 截图整句模式（词组优先 + 逐词可点） ----------
+
+    def _phrase_entries(self, d, gram: str):
+        """单词库的词组查询：精确命中 → Oxford 式占位符尾巴匹配。
+        如 'feel like' 命中词头 'feel like sth'（尾部全是 sth/like doing 等占位符）。
+        重定向行（定义开头含 'See 见词条'）排后，跨候选词头优先取实质释义。"""
+
+        def _is_redirect(defn: str) -> bool:
+            return defn.startswith("See ") or "See 见词条" in defn[:100]
+
+        found = d.lookup(gram)
+        real = [e for e in found if not _is_redirect(e.definition)]
+        if real:
+            return real
+        g = normalize(gram)
+        if " " not in g:
+            return []
+        cand: list[str] = []
+        for k in d.prefix(g, 30):
+            if not k.startswith(g + " "):
+                continue
+            rest = k[len(g):]
+            toks = re.findall(r"[A-Za-z']+|[^\sA-Za-z']+", rest)
+            if all(t.lower() in PHRASE_FILLER or set(t) <= PHRASE_PUNCT for t in toks):
+                cand.append(k)
+        entries: list = []
+        for k in cand:
+            entries.extend(e for e in d.lookup(k) if not _is_redirect(e.definition))
+        if entries:
+            return entries
+        return d.lookup(cand[0]) if cand else []
+
+    def _phrase_query(self, tokens: list[str]) -> str:
+        """n-gram 词组优先：3 词 → 2 词连续组合，返回首个命中显示词库的词组。
+        如 'I really feel like having' 里提出 feel like（Oxford 有独立词条）。"""
+        display = [d for d in self._active_dicts() if getattr(d, "_mgr", None) is None]
+        if not display:
+            return ""
+        for n in (3, 2):
+            for i in range(len(tokens) - n + 1):
+                gram = " ".join(tokens[i:i + n])
+                for d in display:
+                    if self._phrase_entries(d, gram):
+                        return gram
+        return ""
+
+    def _show_sentence(self, text: str, tokens: list[str]):
+        """句子模式视图：原句 + 词组命中（可点）+ 实义词逐个可点 + 自动查主查询。"""
+        phrase = self._phrase_query(tokens)
+        content = [t for t in tokens if t.lower() not in STOPWORDS]
+        auto = phrase or (content[0] if content else (tokens[0] if tokens else ""))
+        self.text.delete("1.0", "end")
+        self.text.insert("end", "〔截图整句〕\n", "dict")
+        self.text.insert("end", f"{text}\n\n", "word")
+        if phrase:
+            self.text.insert("end", "词组命中：", "dict")
+            self.text.insert("end", phrase, ("phr_hit", "word"))
+            self.text.insert("end", "　（点击查词组释义）\n\n", "dict")
+            self.text.tag_bind("phr_hit", "<Button-1>", lambda e: self._goto_word(phrase))
+            self.text.tag_bind("phr_hit", "<Enter>", lambda e: self.text.config(cursor="hand2"))
+            self.text.tag_bind("phr_hit", "<Leave>", lambda e: self.text.config(cursor=""))
+        show = content[:12] or tokens[:12]
+        self.text.insert("end", "点击单词查词：", "dict")
+        for j, w in enumerate(show):
+            tag = f"sentw{j}"
+            self.text.insert("end", w, (tag, "word"))
+            self.text.tag_bind(tag, "<Button-1>", lambda e, ww=w: self._goto_word(ww))
+            self.text.tag_bind(tag, "<Enter>", lambda e: self.text.config(cursor="hand2"))
+            self.text.tag_bind(tag, "<Leave>", lambda e: self.text.config(cursor=""))
+            if j < len(show) - 1:
+                self.text.insert("end", "  ", "def")
+        self.text.insert("end", "\n\n", "def")
+        if auto:
+            self.var.set(auto)
+            self._render_results(auto, record=True, clear=False)
 
 def main():
     root = tk.Tk()
