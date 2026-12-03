@@ -690,15 +690,21 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
                 foreground="#555555")
 
     def _sync_hint_visibility(self, *_):
-        """<=560 窄窗隐藏热键提示、宽窗恢复；只隐藏 hint 本身，
-        底部四个按钮不重排、不改写，保证左右顺序与可视区不变。"""
+        """<=560 窄窗隐藏热键提示、宽窗恢复；同时切换统计文案长度，
+        保证底部四个按钮不被长统计挤出可视区。按钮本身不重排、不改写。"""
         hint = getattr(self, "hint", None)
-        if hint is None:
+        status = getattr(self, "status", None)
+        if hint is None or status is None:
             return
         try:
-            if not hint.winfo_exists():
+            if not hint.winfo_exists() or not status.winfo_exists():
                 return
-            if self._is_narrow_window():
+            mode = self._status_mode()
+            if getattr(self, "_last_status_mode", None) != mode:
+                self._last_status_mode = mode
+                self._refresh_status()       # 统计随窗宽切档，先保四个按钮
+            narrow = self._is_narrow_window()
+            if narrow:
                 hint.pack_forget()
             elif not hint.winfo_ismapped():
                 hint.pack(side="right", padx=(0, 12))
@@ -734,12 +740,36 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
             self.root.deiconify()
         self._pre_snip_visible = True
 
+    def _status_mode(self) -> str:
+        """底栏统计的显示档位。四个按钮合计约 430px，完整统计约 400px，
+        720 默认宽度下也会把按钮挤出，故按窗宽分三档。"""
+        try:
+            w = int(self.root.winfo_width())
+        except (tk.TclError, ValueError):
+            w = 0
+        if w <= 1:
+            try:
+                w = int(self.root.winfo_reqwidth())
+            except (tk.TclError, ValueError):
+                w = 0
+        if w and w <= 560:
+            return "hidden"
+        if w and w <= 900:
+            return "short"
+        return "full"
+
     def _refresh_status(self):
         total = sum(len(d) for d, m in zip(self.dicts, self._metas) if m.get("enabled", True))
         n_on = sum(1 for m in self._metas if m.get("enabled", True))
-        self.status.configure(
-            text=f"词库 {n_on}/{len(self._metas)} 个启用 · 词条 {total} 条 · 我的单词 {len(self.mywords)} 个"
-        )
+        mode = self._status_mode()
+        if mode == "hidden":
+            text = ""                       # 窄窗：整条统计让位给四个按钮
+        elif mode == "short":
+            text = f"{n_on}/{len(self._metas)} 库 · {total} 条"
+        else:
+            text = (f"词库 {n_on}/{len(self._metas)} 个启用 · 词条 {total} 条"
+                    f" · 我的单词 {len(self.mywords)} 个")
+        self.status.configure(text=text)
 
     # ---------- 截图取词弹窗（借鉴欧路 CaptureGrabWnd::nativeShow） ----------
 
