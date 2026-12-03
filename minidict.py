@@ -6,7 +6,9 @@ MiniDict — 最小词典：只有「查词」「导入词库」「我的单词�
 import csv
 import json
 import os
+import subprocess
 import sys
+import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -19,6 +21,18 @@ BUILTIN = os.path.join(HERE, "builtin.csv")
 CONFIG = os.path.join(HERE, "dicts.json")
 MYWORDS = os.path.join(HERE, "mywords.json")
 SEED = os.path.join(HERE, "我的生词表.csv")
+
+# 离线发音：Windows SAPI TTS（优先选英文语音；零第三方依赖）
+PS_EXE = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+TTS_SCRIPT = (
+    "Add-Type -AssemblyName System.Speech;"
+    "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+    "$v = $s.GetInstalledVoices() | "
+    "Where-Object { $_.VoiceInfo.Culture.Name -like 'en-*' } | Select-Object -First 1;"
+    "if ($v) { $s.SelectVoice($v.VoiceInfo.Name) };"
+    "$s.Rate = -1;"
+    "$s.Speak($env:MDICT_WORD)"
+)
 
 
 class MiniDictApp:
@@ -85,6 +99,24 @@ class MiniDictApp:
             self._refresh_status()
             self._do_search()
         return True
+
+    # ---------- 发音（离线 TTS） ----------
+    def _speak(self):
+        word = (self.current_word or self.var.get()).strip()
+        if not word:
+            return
+        threading.Thread(target=self._speak_worker, args=(word,), daemon=True).start()
+
+    def _speak_worker(self, word: str):
+        try:
+            env = dict(os.environ, MDICT_WORD=word)
+            subprocess.run(
+                [PS_EXE, "-NoProfile", "-NonInteractive", "-Command", TTS_SCRIPT],
+                capture_output=True, timeout=30, env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception:
+            pass  # 发音失败不打断查词
 
     # ---------- 我的单词 ----------
     def _seed_mywords(self):
@@ -188,8 +220,9 @@ class MiniDictApp:
         self.entry.bind("<Return>", lambda e: self._do_search())
         btnrow = ttk.Frame(top)
         btnrow.pack(anchor="e", pady=(6, 0))
+        ttk.Button(btnrow, text="🔊 发音", command=self._speak).pack(side="left")
         self.star_btn = ttk.Button(btnrow, text="☆ 加入我的单词", command=self._toggle_star)
-        self.star_btn.pack(side="left")
+        self.star_btn.pack(side="left", padx=(8, 0))
         ttk.Button(btnrow, text="查词", command=self._do_search).pack(side="left", padx=8)
 
         # 中部：结果
