@@ -208,6 +208,130 @@ try:
     check_true("token 词性缓存生效", "hold" in a._pos_cache)
     a._pos_cache = pos_cache
 
+    print("== 标题行发音/收藏动作（组合 / 句视图 / 截图整句） ==")
+    _orig_head_actions = a._render_head_actions
+    _head_calls: list[str] = []
+
+    def _count_head(*args, **kwargs):
+        _head_calls.append(a.text.get("1.0", "end"))
+        return _orig_head_actions(*args, **kwargs)
+
+    a._render_head_actions = _count_head
+    try:
+        a.current_word = "on hold"
+        a.text.delete("1.0", "end")
+        a._render_assembly("please on hold", rows)
+        check("组合查询标题后调用词头动作", len(_head_calls), 1)
+        check_true("按钮插入时组合标题已渲染",
+                   "please on hold" in _head_calls[0] and "不是词条" in _head_calls[0])
+        _head_calls.clear()
+
+        sent_rows = a._sentence_assembly(q5)
+        a.current_word = "on hold"
+        a.text.delete("1.0", "end")
+        a._render_sentence_view(q5, md.re.findall(r"[A-Za-z][A-Za-z'-]*", q5), sent_rows)
+        check("句子视图标题后调用词头动作", len(_head_calls), 1)
+        check_true("按钮插入时原句标题已渲染", q5 in _head_calls[0])
+        _head_calls.clear()
+
+        a.text.delete("1.0", "end")
+        a._show_sentence("I really feel like having", tokens)
+        check("截图整句标题后调用词头动作", len(_head_calls), 1)
+        check_true("按钮插入时截图整句标题已渲染",
+                   "I really feel like having" in _head_calls[0])
+    finally:
+        a._render_head_actions = _orig_head_actions
+
+    print("== 词条头 / 音标分行排版 ==")
+    split_ipa = md.MiniDictApp._split_ipa
+    pop_pos = md.MiniDictApp._pop_head_pos
+    check("双音标按 ; 拆段各自包 /…/",
+          split_ipa("krəˈdenʃl ; NAmE krəˈdenʃl"),
+          ["/krəˈdenʃl/", "NAmE /krəˈdenʃl/"])
+    check("单音标直接包 /…/", split_ipa("ˈɔːθəraɪz"), ["/ˈɔːθəraɪz/"])
+    head_pos, head_rest = pop_pos(
+        "verb credential sb ( NAmE) to provide sb with credentials 提供证明书")
+    check("词性从 rest 段首抽出", head_pos, "verb")
+    check_true("抽词性后剩余释义继续走原有分层",
+               head_rest.startswith("credential sb ( NAmE)"))
+    check("词性可带紧随 [plural ] 标注",
+          pop_pos("noun [plural ] things"), ("noun [plural ]", "things"))
+    a.text.delete("1.0", "end")
+    a._insert_entry(
+        "cre·den·tial / krəˈdenʃl ; NAmE krəˈdenʃl / verb "
+        "credential sb ( NAmE) to provide sb with credentials 提供证明书（或证件） "
+        "credential credentials cre·den·tial / krəˈdenʃl ; NAmE krəˈdenʃl /",
+        "测试词库")
+    head_lines = [l for l in a.text.get("1.0", "end").split("\n") if l.strip()]
+    check_true("词头行承载词头/词性/词库名",
+               "cre·den·tial" in head_lines[0] and "verb" in head_lines[0]
+               and "〔测试词库〕" in head_lines[0])
+    check_true("音标独占一行且 NAmE 同排",
+               "/krəˈdenʃl/" in head_lines[1]
+               and "NAmE /krəˈdenʃl/" in head_lines[1])
+    check_true("尾部重复词形+音标已清理",
+               "credential credentials" not in a.text.get("1.0", "end"))
+
+    print("== 颜色收口（POS_COLOR 唯一色表） ==")
+    from minidict import sentence as sentence_mod  # noqa: E402
+    colors = dict(sentence_mod.POS_COLOR)
+    check("POS_COLOR 含名/动/形/副四类", colors,
+          {"名": "#1a5fb4", "动": "#26a269", "形": "#7c52c7", "副": "#7c52c7"})
+    check_true("app.py 无重复 POS_COLOR 定义", not hasattr(md, "POS_COLOR"))
+    check_true("#7c52c7 只用于形/副",
+               colors["形"] == colors["副"] == "#7c52c7"
+               and colors["名"] != "#7c52c7" and colors["动"] != "#7c52c7")
+    pos_cache_saved = getattr(a, "_pos_cache", {})
+    a._pos_cache = {"hold": "动", "book": "名", "ready": "形", "not": "副"}
+    try:
+        a.text.delete("1.0", "end")
+        a._render_assembly_rows([
+            ("on hold", "词组", "推迟"), ("book", "词", "书"),
+            ("hold", "词", "握住"), ("ready", "词", "准备好的"),
+            ("not", "词", "不")])
+        for p in ("名", "动", "形", "副"):
+            tag = f"pos_{p}"
+            try:
+                ranges = a.text.tag_ranges(tag)
+                fg = a.text.tag_cget(tag, "foreground")
+            except tk.TclError:
+                ranges, fg = (), ""
+            check_true(f"组合查询 〔{p}〕 按 POS_COLOR 着色",
+                       bool(ranges) and fg == colors[p])
+        check_true("〔词组〕仍走灰色 dict", "〔词组〕" in a.text.get("1.0", "end"))
+        a.text.delete("1.0", "end")
+        a._render_sentence_view(q5, md.re.findall(r"[A-Za-z][A-Za-z'-]*", q5), sent_rows)
+        for tag, p in (("sv_w", "名"), ("sv_v", "动"), ("sv_m", "形"),
+                       ("lg0", "名"), ("lg1", "动"), ("lg2", "形")):
+            check_true(f"{tag} 与 POS_COLOR 同色",
+                       a.text.tag_cget(tag, "foreground") == colors[p])
+    finally:
+        a._pos_cache = pos_cache_saved
+
+    print("== 窄窗词头折行（按钮真正靠右） ==")
+    a.current_word = "studies"
+    a.text.delete("1.0", "end")
+    a.text.insert("end", "studies", "head")
+    a.text.insert("end", "\n")
+    a.text.insert("end", "  → 词形还原：study", "dict")
+    a._render_head_actions(narrow=True, avail_width=532)
+    narrow_lines = a.text.get("1.0", "end").split("\n")
+    check("窄窗查询词独占一行", narrow_lines[0], "studies")
+    check_true("窄窗词形还原独立成行", "词形还原：study" in narrow_lines[1])
+    # 取 text 里嵌入的 frame，验证原生 tk.Frame 宽度与 side=right 后的真实坐标
+    bar = a.text.nametowidget(a.text.window_names()[0])
+    speak = next((c for c in bar.winfo_children() if c is not a.star_btn), None)
+    # withdrawn 下 Tk 不算 pack 几何（winfo_x 恒为 0）；临时映射一帧强制计算后收回
+    root.deiconify()
+    try:
+        root.update()
+        layout = (bar.winfo_class(), bar.winfo_reqwidth(),
+                  speak is not None and a.star_btn.winfo_x() > speak.winfo_x())
+    finally:
+        root.withdraw()
+    check("窄窗按钮另起一行真正靠右（原生 Frame / 宽 504 / 收藏在发音右侧）",
+          layout, ("Frame", 504, True))
+
     root.destroy()
 finally:
     # 还原守卫文件（测试期间写入的历史等全部回滚）

@@ -46,8 +46,10 @@ _POS_EN_RE = re.compile(
 _POS_ABBR_RE = re.compile(
     r"(?<![A-Za-z])(n|vt|vi|v|adj|adv|prep|pron|conj|det|num|int|excl|interj|aux)"
     r"\.(?![A-Za-z])", re.I)
-# 句子视图词性着色（沿用现有蓝绿灰色板）：名=蓝(默认实词色)、动=绿、形/副=紫
-POS_COLOR = {"动": "#26a269", "形": "#7c52c7", "副": "#7c52c7"}
+# 词性着色唯一色表：图例 / 句视图 token / 组合查询行标签共用一份。
+# 名=蓝、动=绿、形/副=紫（#7c52c7 仅作形/副专用色，不用于其他词性）。
+POS_COLOR = {"名": "#1a5fb4", "动": "#26a269",
+             "形": "#7c52c7", "副": "#7c52c7"}
 
 
 class SentenceMixin:
@@ -167,13 +169,25 @@ class SentenceMixin:
         cache[key] = pos
         return pos
 
+    def _call_head_actions(self):
+        """标题行尾插入发音/收藏（复用词条词头动作）；缺按钮/控件时静默跳过。"""
+        fn = getattr(self, "_render_head_actions", None)
+        if fn is None:
+            return
+        try:
+            fn()
+        except tk.TclError:
+            pass
+
     def _render_assembly(self, word: str, rows, label: str = "组合查询"):
         """多词（2-4 词）未命中词条的**紧凑卡片**：查询只在灰色小标题出现一次，
         不放大标题（输入框已有原句）；行按原句顺序。"""
         n = len(re.findall(r"[A-Za-z][A-Za-z'-]*", word))
         self.text.insert("end", f"〔{label} · {n} 词〕 ", "dict")
         self.text.insert("end", f"{word}", ("asm_title", "word"))
-        self.text.insert("end", "  不是词条，按原句顺序组装：\n", "dict")
+        self.text.insert("end", "  不是词条，按原句顺序组装：", "dict")
+        self._call_head_actions()                   # 标题行尾，不是整段末尾
+        self.text.insert("end", "\n", "dict")
         self._render_assembly_rows(rows, mt_source=word)
 
     def _render_sentence_view(self, text: str, tokens: list[str], rows,
@@ -194,11 +208,11 @@ class SentenceMixin:
         self.text.tag_config("sv_hl", font=("Segoe UI", 15, "bold"),
                              foreground="#b14500")
         self.text.tag_config("sv_w", font=("Segoe UI", 15),
-                             foreground="#1a5fb4")
+                             foreground=POS_COLOR["名"])
         self.text.tag_config("sv_v", font=("Segoe UI", 15),
-                             foreground="#26a269")
+                             foreground=POS_COLOR["动"])
         self.text.tag_config("sv_m", font=("Segoe UI", 15),
-                             foreground="#7c52c7")
+                             foreground=POS_COLOR["形"])
         self.text.tag_config("sv_stop", font=("Segoe UI", 15),
                              foreground="#b0b0b0")
         for m in re.finditer(r"[A-Za-z][A-Za-z'-]*", text):
@@ -226,6 +240,7 @@ class SentenceMixin:
                 self.text.tag_bind(start, "<Leave>",
                                    lambda e: self.text.config(cursor=""))
             self.text.insert("end", " ")
+        self._call_head_actions()                   # 标题行尾，不是注释行之后
         self.text.insert("end", "\n", "def")
         self._render_pos_legend()
         self.text.insert("end", "─" * 56 + "\n", "dict")
@@ -249,8 +264,9 @@ class SentenceMixin:
 
     def _render_pos_legend(self):
         """词性色标图例（句视图标题下）：每个类别用自身颜色渲染一次。"""
-        items = [("名词", "#1a5fb4"), ("动词", "#26a269"),
-                 ("形/副", "#7c52c7"), ("词组", "#b14500"), ("虚词", "#b0b0b0")]
+        items = [("名词", POS_COLOR["名"]), ("动词", POS_COLOR["动"]),
+                 ("形/副", POS_COLOR["形"]),
+                 ("词组", "#b14500"), ("虚词", "#b0b0b0")]
         for i, (name, color) in enumerate(items):
             tag = f"lg{i}"
             self.text.tag_config(tag, font=("Segoe UI", 10), foreground=color)
@@ -273,11 +289,23 @@ class SentenceMixin:
                 self.text.insert("end", "  ", "def")
             self.text.insert("end", w, (tag, "word"))
             if kind == "词组":
-                self.text.insert("end", " 〔词组〕", "dict")
+                self.text.insert("end", " 〔词组〕", "dict")   # 词组保持灰色
             else:
                 pos = self._pos_of_token(w)
                 if pos:
-                    self.text.insert("end", f" 〔{pos}〕", "dict")
+                    # 名/动/形/副用统一色表着色，标签与句视图图例一一对应；
+                    # 其他词性（介/代…）仍走灰色 dict，色表外的不挪用紫/蓝色。
+                    if pos in POS_COLOR:
+                        pos_tag = f"pos_{pos}"
+                        try:
+                            self.text.tag_config(
+                                pos_tag, font=("Segoe UI", 10),
+                                foreground=POS_COLOR[pos])
+                        except tk.TclError:
+                            pos_tag = "dict"
+                        self.text.insert("end", f" 〔{pos}〕", pos_tag)
+                    else:
+                        self.text.insert("end", f" 〔{pos}〕", "dict")
             self.text.insert("end", f"  —  {gloss}\n", "def")
             self.text.tag_bind(tag, "<Button-1>", lambda e, ww=w: self._goto_word(ww))
             self.text.tag_bind(tag, "<Enter>", lambda e: self.text.config(cursor="hand2"))

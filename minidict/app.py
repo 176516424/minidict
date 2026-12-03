@@ -97,8 +97,6 @@ _POS_EN_RE = re.compile(
 _POS_ABBR_RE = re.compile(
     r"(?<![A-Za-z])(n|vt|vi|v|adj|adv|prep|pron|conj|det|num|int|excl|interj|aux)"
     r"\.(?![A-Za-z])", re.I)
-# 句子视图词性着色（沿用现有蓝绿灰色板）：名=蓝(默认实词色)、动=绿、形/副=紫
-POS_COLOR = {"动": "#26a269", "形": "#7c52c7", "副": "#7c52c7"}
 
 
 class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
@@ -317,20 +315,69 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
         else:
             star_btn.configure(text="☆ 加入我的单词", style="TButton")
 
-    def _render_head_actions(self):
-        """结果词头动作（发音/收藏，拍板第 4 条）：嵌入查询词行尾。
+    def _is_narrow_window(self) -> bool:
+        """主窗是否 <=560 宽；窗口未映射（winfo_width()==1）时用 reqwidth 兜底。"""
+        try:
+            w = int(self.root.winfo_width())
+        except (tk.TclError, ValueError):
+            w = 0
+        if w <= 1:
+            try:
+                w = int(self.root.winfo_reqwidth())
+            except (tk.TclError, ValueError):
+                w = 0
+        return bool(w and w <= 560)
+
+    def _render_head_actions(self, narrow: bool | None = None,
+                             avail_width: int | None = None):
+        """结果词头动作（发音/收藏）：嵌入标题行尾。
+        窄窗另起一行并靠右（原生 tk.Frame 占满可用宽度，按钮 side=right 右贴）；
+        词形还原标注由调用方放到按钮行之后或独立行。
         无当前词（空态/未找到/反查）不出现——按钮自然不可点，
-        发音也不会再读输入框里的残留文本。"""
+        发音也不会再读输入框里的残留文本。
+        avail_width 供测试注入可用宽度；不传时仍从 text 实时宽度取。"""
         if not self.current_word:
             return
-        bar = ttk.Frame(self.text)
-        ttk.Button(bar, text="🔊 发音", width=7, command=self._speak).pack(side="left")
-        self.star_btn = ttk.Button(bar, text="☆ 加入我的单词", width=15,
-                                   command=self._toggle_star)
-        self.star_btn.pack(side="left", padx=(6, 0))
+        if narrow is None:
+            narrow = self._is_narrow_window()
+        try:
+            if narrow:
+                if avail_width is None:
+                    try:
+                        avail_width = int(self.text.winfo_width()) or int(
+                            self.text.winfo_reqwidth())
+                    except (tk.TclError, ValueError):
+                        avail_width = 0
+                avail = max(1, (avail_width or 0) - 28)
+                # ttk.Frame 的 width 在 Windows 主题下被忽略；用原生 tk.Frame
+                # + pack_propagate(False) 撑满可用宽度，按钮 side=right 才真正靠右。
+                bar = tk.Frame(self.text, width=avail, height=26)
+                bar.pack_propagate(False)
+                # 先收藏后发音 → side=right 下视觉顺序为 发音→收藏（收藏最右）
+                self.star_btn = ttk.Button(bar, text="☆ 加入我的单词", width=15,
+                                           command=self._toggle_star)
+                self.star_btn.pack(side="right", padx=(6, 0))
+                ttk.Button(bar, text="🔊 发音", width=7,
+                           command=self._speak).pack(side="right")
+            else:
+                bar = ttk.Frame(self.text)
+                ttk.Button(bar, text="🔊 发音", width=7,
+                           command=self._speak).pack(side="left")
+                self.star_btn = ttk.Button(bar, text="☆ 加入我的单词", width=15,
+                                           command=self._toggle_star)
+                self.star_btn.pack(side="left", padx=(6, 0))
+        except tk.TclError:
+            return
         self._update_star()
-        self.text.insert("end", "  ", "def")
-        self.text.window_create("end", window=bar)
+        try:
+            if narrow:
+                self.text.insert("end", "\n")
+                self.text.window_create("end", window=bar)
+            else:
+                self.text.insert("end", "  ", "def")
+                self.text.window_create("end", window=bar)
+        except tk.TclError:
+            pass
 
     # ---------- UI ----------
     def _build_ui(self):
@@ -364,6 +411,15 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
         self.entry.pack(fill="x", expand=True, ipady=6, side="left")
         search_btn = ttk.Button(entryrow, text="查词", command=self._do_search, width=8)
         search_btn.pack(side="left", padx=(8, 0))
+        # 截图取词并入搜索行（次要视觉：小字号/弱前景色，区别于主按钮）
+        try:
+            style.configure("Snap.TButton", font=("Segoe UI", 9),
+                            foreground="#555555")
+        except tk.TclError:
+            pass
+        snap_btn = ttk.Button(entryrow, text="📷 截图取词", style="Snap.TButton",
+                              width=12, command=self._snip_capture)
+        snap_btn.pack(side="left", padx=(6, 0))
         # 输入联想（借鉴欧路 DicLibs::addNormalizedSuggestionList）
         self.tip_win = None
         self.tip_list = None
@@ -375,12 +431,7 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
         self.entry.bind("<Down>", lambda e: (self._tip_move(1), "break")[1])
         self.entry.bind("<Escape>", lambda e: self._hide_tips())
         self.entry.bind("<FocusOut>", lambda e: self.root.after(180, self._hide_tips))
-        # 工具区：截图取词（发音/收藏已移到结果词头，见 _render_head_actions）
-        toolrow = ttk.Frame(top)
-        toolrow.pack(fill="x", pady=(6, 0))
-        snap_btn = ttk.Button(toolrow, text="📷 截图取词", command=self._snip_capture)
-        snap_btn.pack(side="left")
-        # Tab 序：输入框 → 查词 → 截图取词 → 结果区（含词头动作）→ 底栏
+        # Tab 序：输入框 → 查词 → 截图取词（同在 entryrow）→ 结果区（含词头动作）→ 底栏
 
         # 中部：结果
         mid = ttk.Frame(root, padding=(14, 6, 14, 6))
@@ -439,6 +490,9 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
         ttk.Button(bottom, text="词库管理", command=self._open_dictmgr).pack(side="right", padx=8)
         self.hint = ttk.Label(bottom, text="", foreground="#1a5fb4")
         self.hint.pack(side="right", padx=(0, 12))
+        # 窄窗底栏：随主窗尺寸隐藏/恢复热键提示（四按钮顺序不变）
+        self.root.bind("<Configure>", self._sync_hint_visibility)
+        self._sync_hint_visibility()
         self._refresh_status()
         self._show_welcome()
 
@@ -634,6 +688,22 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
             self.hint.config(
                 text=hkmod.status_hint(hkmod.build_bindings(self._hk_config)) + "　",
                 foreground="#555555")
+
+    def _sync_hint_visibility(self, *_):
+        """<=560 窄窗隐藏热键提示、宽窗恢复；只隐藏 hint 本身，
+        底部四个按钮不重排、不改写，保证左右顺序与可视区不变。"""
+        hint = getattr(self, "hint", None)
+        if hint is None:
+            return
+        try:
+            if not hint.winfo_exists():
+                return
+            if self._is_narrow_window():
+                hint.pack_forget()
+            elif not hint.winfo_ismapped():
+                hint.pack(side="right", padx=(0, 12))
+        except tk.TclError:
+            pass
 
     def _poll_hotkeys(self):
         if self.hotkeys is not None:
@@ -1081,6 +1151,9 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
                 assembly = self._sentence_assembly(word)
             if assembly:
                 kind = self._query_kind(word)
+                # 标题行尾的发音/收藏以 current_word 为准，渲染前先定好对象
+                self.current_word = self._assembly_current_word(assembly, word)
+                self._update_star()
                 if kind == "sentence":
                     tokens = re.findall(r"[A-Za-z][A-Za-z'-]*", word)
                     self._render_sentence_view(word, tokens, assembly)
@@ -1088,8 +1161,6 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
                     self._render_assembly(word, assembly)
                 # 组装成功同样计入历史/收藏：收藏对象优先首个词组行
                 #（无词组行时用查询原句），历史记录查询原句。
-                self.current_word = self._assembly_current_word(assembly, word)
-                self._update_star()
                 if record:
                     self.history.add(word)
                 self._qlog_finish(word, kind, True, len(assembly), [], _qlog_t0)
@@ -1153,15 +1224,19 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
         if record:
             self.history.add(word)  # 查词历史（仅 Enter / 查词按钮 / 联想选中 / 点击跳词时记录）
         self.text.insert("end", word, "head")
+        narrow = self._is_narrow_window()
         if fallback_word:
+            if narrow:
+                # 窄窗：查询词独占一行，词形还原另起一行（不与按钮同排）
+                self.text.insert("end", "\n")
             self.text.insert("end", f"  → 词形还原：{fallback_word}", "dict")
-        self._render_head_actions()                 # 发音/收藏嵌在词头行尾
+        self._render_head_actions(narrow=narrow)   # 发音/收藏嵌在标题行尾
         self.text.insert("end", "\n\n", "def")
         for idx, (dname, entries) in enumerate(results):
             if idx:
                 # 词库节间分隔：每库一节，不放大后续库的词头
                 self.text.insert("end", "─" * 64 + "\n", "sep")
-            self.text.insert("end", f"〔{dname}〕\n", "dict")
+            # 词库名由词条渲染层承载：Oxford 跟在词头行，非 Oxford 仍单独一行
             for e in entries:
                 self._insert_entry(e.definition, dname)
                 self.text.insert("end", "\n")

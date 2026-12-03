@@ -52,6 +52,38 @@ class RenderMixin:
         """Oxford 音标特征：UK/US 分号或 NAmE/BrE 标注。"""
         return ";" in ipa or "NAmE" in ipa or "BrE" in ipa
 
+    @staticmethod
+    def _split_ipa(raw: str) -> list[str]:
+        """音标分段：`krəˈdenʃl ; NAmE krəˈdenʃl` →
+        ['/krəˈdenʃl/', 'NAmE /krəˈdenʃl/']。每段各自包 /…/，
+        NAmE/BrE 标签留在对应段前；只有一个音标时直接 /…/。"""
+        out: list[str] = []
+        for part in (raw or "").split(";"):
+            seg = part.strip()
+            if not seg:
+                continue
+            label = ""
+            m = re.match(r"^(NAmE|BrE)\b\s*(.*)$", seg, re.I | re.S)
+            if m:
+                label, seg = m.group(1), m.group(2).strip()
+            if seg:
+                out.append(f"{label + ' ' if label else ''}/{seg}/")
+        return out
+
+    # rest 段首的词性词，可带紧随的 [plural ] / ( NAmE) / [often passive ] 标注
+    _HEAD_POS = re.compile(
+        r"^\s*([A-Za-z]+)((?:\s+(?:\[[^\]]*\]|\([^)]*\)))*)\s*(.*)$", re.S)
+
+    @classmethod
+    def _pop_head_pos(cls, rest: str) -> tuple[str, str]:
+        """从 rest 段首抽出英文词性（连同紧随标注），返回 (词性, 剩余释义)。
+        抽不出词性时原样退回，剩余释义继续走 _insert_pos_and_def。"""
+        m = cls._HEAD_POS.match(rest or "")
+        if not m or m.group(1).lower() not in cls._POS_WORDS:
+            return "", (rest or "").strip()
+        pos = (m.group(1) + " " + m.group(2).strip()).strip()
+        return pos, m.group(3).strip()
+
     @classmethod
     def _rejoin_fragment(cls, defi: str) -> str:
         """MDX 碎片条目（一 token 一行，第 2 行是孤立的 "/"）重组为扁平文本。
@@ -100,10 +132,14 @@ class RenderMixin:
         来源标记行（(O8C) 等）先剥离：与词库名相同直接吞掉（节标题已表达），
         不同则渲染为灰色小标签，绝不让它挡住分层路径。"""
         src, defi = self._split_source_marker(defi)
+        oxford = self._is_oxford_entry(defi)
+        # 词库名：Oxford 条目由词头行承载；非 Oxford 条目仍需保留，不能丢
+        if not oxford and dname:
+            self.text.insert("end", f"〔{dname}〕\n", "dict")
         if src and src.casefold() != (dname or "").casefold():
             self.text.insert("end", f"〔来源 {src}〕\n", "dict")
-        if self._is_oxford_entry(defi):
-            self._insert_oxford_definition(defi)
+        if oxford:
+            self._insert_oxford_definition(defi, dname)
         else:
             self._insert_definition(defi)
 
@@ -114,7 +150,7 @@ class RenderMixin:
                 continue
             self.text.insert("end", p, "hw_sep" if p == "·" else "hw")
 
-    def _insert_oxford_definition(self, defi: str):
+    def _insert_oxford_definition(self, defi: str, dname: str = ""):
         """Oxford 条目分层渲染。◆ 分段：首段是主段（词头/音标/词性/义项），
         其余段为例句或被 ◆ 隔开的后续义项（Oxford 导出里义项 2 常跟在
         例句后面）。"""
@@ -122,24 +158,36 @@ class RenderMixin:
         segments = [seg.strip() for seg in text.split("◆") if seg.strip()]
         for si, seg in enumerate(segments):
             if si == 0:
-                self._insert_oxford_main(seg)
+                self._insert_oxford_main(seg, dname)
             elif re.match(r"^\d+\s+[A-Za-z('（]", seg):
                 # 被 ◆ 隔开的后续义项段（含尾部重复，先清理）
                 self._insert_inline_sense(self._strip_tail_repeat(seg))
             else:
                 self._insert_example_segment(seg)
 
-    def _insert_oxford_main(self, seg: str):
-        """主段：词头 + 音标 + 词性/句型 + 若干 inline 义项。"""
+    def _insert_oxford_main(self, seg: str, dname: str = ""):
+        """主段：词头行（词头 + 词性 + 词库名）／音标行／义项分层。
+        词性从 rest 段首抽出，剩余释义仍走原有 _insert_pos_and_def /
+        _insert_inline_sense，义项号、例句与中文分层不动。"""
         seg = self._strip_tail_repeat(seg)
         m = self._HEAD_IPA.match(seg)
         rest = seg
         if m and self._is_oxford_ipa(m.group("ipa")):
             self._insert_headword(m.group("hw"))
-            self.text.insert("end", " ", "hw")
-            self.text.insert("end", "/" + m.group("ipa").strip() + "/", "ipa")
+            pos, rest = self._pop_head_pos(m.group("rest").strip())
+            if pos:
+                self.text.insert("end", "   ", "hw")
+                self.text.insert("end", pos, "pos")
+            if dname:
+                self.text.insert("end", "    ", "dict")
+                self.text.insert("end", f"〔{dname}〕", "dict")
             self.text.insert("end", "\n")
-            rest = m.group("rest").strip()
+            # 音标独占一行；UK/NAmE 按 ; 拆段后各自包 /…/
+            for i, ipa_seg in enumerate(self._split_ipa(m.group("ipa"))):
+                if i:
+                    self.text.insert("end", "    ", "dict")
+                self.text.insert("end", ipa_seg, "ipa")
+            self.text.insert("end", "\n")
         senses = list(self._INLINE_SENSE.finditer(rest))
         pos_part = rest[:senses[0].start()].strip() if senses else rest.strip()
         if pos_part:
