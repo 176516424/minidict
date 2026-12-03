@@ -14,7 +14,10 @@ Windows：双击 `minidict.cmd`（优先用 `pythonw` 启动，不弹黑窗；�
 
 ```bash
 python3 minidict.py          # 需要图形环境；无显示器时先起 Xvfb 并设 DISPLAY
+python3 minidict.py word     # 启动并直接查 word
 ```
+
+释义排版：义项编号高亮加粗、例句绿色 ◆ 标记并缩进、中文译文灰色独立行、SYN/OPP 标签着色、悬挂缩进 + 行距。
 
 沙箱中可用：`Xvfb :99 -screen 0 1440x900x24 &` 然后 `DISPLAY=:99 python3 minidict.py`。
 

@@ -35,6 +35,11 @@ TTS_SCRIPT = (
     "$s.Speak($env:MDICT_WORD)"
 )
 
+# Oxford 式释义的行分类：义项编号行 / 例句行 / SYN-OPP 标签行 / 中文译文行
+SENSE_LINE = re.compile(r"^(\d+)[ ]+(★[ ]*)?(.*)$", re.S)
+LABEL_LINE = ("SYN", "OPP", "PHRASAL", "SEE", "USAGE")
+CN_GLYPH = re.compile(r"[\u4e00-\u9fff]")
+
 
 class MiniDictApp:
     def __init__(self, root: tk.Tk):
@@ -256,8 +261,16 @@ class MiniDictApp:
         self.text.configure(yscrollcommand=scroll.set)
         self.text.tag_config("word", font=("Segoe UI", 16, "bold"), foreground="#1a5fb4")
         self.text.tag_config("dict", foreground="#888888", font=("Segoe UI", 10))
-        self.text.tag_config("def", foreground="#222222")
+        self.text.tag_config("def", foreground="#222222", lmargin1=6)
         self.text.tag_config("miss", foreground="#c01c28")
+        # Oxford 式排版：义项 / 例句 / 译文
+        self.text.tag_config("sen_num", font=("Segoe UI", 12, "bold"), foreground="#1a5fb4")
+        self.text.tag_config("sen", lmargin1=6, lmargin2=28)
+        self.text.tag_config("ex_mark", font=("Segoe UI", 12, "bold"), foreground="#26a269")
+        self.text.tag_config("ex", lmargin1=26, lmargin2=26, foreground="#333333")
+        self.text.tag_config("cn", lmargin1=26, lmargin2=26, foreground="#6a6a6a")
+        self.text.tag_config("lbl", font=("Segoe UI", 11, "bold"), foreground="#b14500", lmargin1=26)
+        self.text.configure(spacing1=2, spacing3=5)
 
         # 底部栏的状态与按钮（bottom 已在顶部创建并固定到底部）
         self.status = ttk.Label(bottom, text="", foreground="#555555")
@@ -336,6 +349,55 @@ class MiniDictApp:
         self.text.insert("end", "  4. 我的单词 —— 查到词后点「☆ 加入我的单词」收藏\n\n", "def")
         self.text.insert("end", "内置词库已就绪，直接输入单词即可查词。\n", "dict")
 
+    # ---------- 释义渲染 ----------
+    @staticmethod
+    def _split_cn(s: str) -> tuple[str, str]:
+        """把行尾的中文释义切出来（前提：尾部中文段基本不含英文单词）。"""
+        m = CN_GLYPH.search(s)
+        if not m:
+            return s, ""
+        tail = s[m.start():]
+        if re.findall(r"[A-Za-z]{3,}", tail):
+            return s, ""  # 尾部混有大段英文（如例句内嵌括号说明），不切
+        return s[:m.start()].rstrip(), tail.strip()
+
+    def _insert_definition(self, defi: str):
+        prev_ex = False
+        for raw_line in defi.split("\n"):
+            s = raw_line.strip()
+            if not s:
+                continue
+            if s.startswith("◆"):  # 例句
+                prev_ex = True
+                en, cn = self._split_cn(s[1:].strip())
+                self.text.insert("end", "◆ ", "ex_mark")
+                self.text.insert("end", en + "\n", "ex")
+                if cn:
+                    self.text.insert("end", cn + "\n", "cn")
+                continue
+            if s.startswith(LABEL_LINE):  # SYN / OPP / PHRASAL…
+                prev_ex = False
+                self.text.insert("end", s + "\n", "lbl")
+                continue
+            m = SENSE_LINE.match(s)  # 义项编号行
+            if m:
+                prev_ex = False
+                num, star, rest = m.group(1), m.group(2) or "", m.group(3)
+                en, cn = self._split_cn(rest)
+                self.text.insert("end", f"{num} ", "sen_num")
+                if star:
+                    self.text.insert("end", f"{star} ", "sen_num")
+                self.text.insert("end", en + "\n", "sen")
+                if cn:
+                    self.text.insert("end", cn + "\n", "cn")
+                continue
+            if prev_ex and CN_GLYPH.search(s):  # 例句下一行的中文译文
+                prev_ex = False
+                self.text.insert("end", s + "\n", "cn")
+                continue
+            prev_ex = False
+            self.text.insert("end", s + "\n", "def")
+
     def _do_search(self):
         word = self.var.get().strip()
         if not word:
@@ -394,8 +456,8 @@ class MiniDictApp:
         for dname, entries in results:
             self.text.insert("end", f"〔{dname}〕\n", "dict")
             for e in entries:
-                self.text.insert("end", f"  {e.definition}\n", "def")
-            self.text.insert("end", "\n")
+                self._insert_definition(e.definition)
+                self.text.insert("end", "\n")
 
     def _goto_word(self, word: str):
         self.var.set(word)
@@ -417,7 +479,11 @@ class MiniDictApp:
 
 def main():
     root = tk.Tk()
-    MiniDictApp(root)
+    app = MiniDictApp(root)
+    # 命令行查词：python minidict.py [word]
+    if len(sys.argv) > 1 and sys.argv[1].strip():
+        app.var.set(sys.argv[1].strip())
+        root.after(200, app._do_search)
     root.mainloop()
 
 
