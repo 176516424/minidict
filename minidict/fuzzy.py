@@ -32,7 +32,9 @@ def best_matches(query: str, choices, limit: int = 5,
     if not choices:
         return []
     if HAVE_RAPIDFUZZ:
-        scorer = fuzz.token_set_ratio if tokenwise else fuzz.WRatio
+        # 单词建议用 ratio（与 difflib 语义一致）：WRatio 带 partial 子串加成，
+        # 会把 'dctionary' 的建议污染成 'ct'/'dc' 这类垃圾短片段
+        scorer = fuzz.token_set_ratio if tokenwise else fuzz.ratio
         res = process.extract(query, list(choices), scorer=scorer,
                               score_cutoff=cutoff, limit=limit)
         return [r[0] for r in res]

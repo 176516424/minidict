@@ -27,6 +27,7 @@ import re
 import unicodedata
 
 from minidict.dictlib import normalize
+from minidict import fuzzy
 
 
 def _cond_regex(cond: str, suffix: bool) -> re.Pattern | None:
@@ -300,9 +301,9 @@ class HunspellDict:
 
     def suggest(self, word: str, limit: int = 5) -> list[str]:
         w = normalize(word)
-        keys = list(self._mgr._words)
-        import difflib
-        return difflib.get_close_matches(w, keys, n=limit, cutoff=0.72)
+        # 与 SimpleDict/TextDict 同一模糊层（RapidFuzz 可选，未装回退 difflib）
+        return fuzzy.best_matches(w, list(self._mgr._words), limit=limit,
+                                  tokenwise=" " in w)
 
     def search_zh(self, query: str, limit: int = 50) -> list[tuple[str, str]]:
         return []  # 纯词缀词表无释义，不参与中文释义联想
