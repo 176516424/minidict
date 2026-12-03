@@ -30,8 +30,9 @@ python -m minidict word       # 启动并直接查 word
   `please on hold` 不会再近出 `leasehold` 这类整串外形误导
 - **中文反查**：输入「词典」「机缘」等中文，从双解词库的反向索引中列出对应英文词头，
   主释义命中排前、例句译文噪声沉底，点击即查
-- **词组识别**：多词查询与截图整句自动匹配词组词条（`feel like` 命中 Oxford
-  `feel like sth` 词条，容忍 sth/sb 占位符尾巴）
+- **词组识别**：多词查询与截图整句自动匹配**最长**词组词条（`feel like` 命中
+  Oxford `feel like sth` 词条，容忍 sth/sb 占位符尾巴；`on the other hand`
+  命中四词词头而非其中的两词组）
 - **组合查询**：输入整句（如 `please on hold`）不是词条时，按「最长已有词组 +
   剩余实词」分行组装——词组行带多义项短释义（`on hold`：推迟；中断 / 电话接通后
   等某人接电话），单词行带各自释义；明确标注这是组装推断而非现成释义，
@@ -101,8 +102,9 @@ SYN/OPP 标签着色、悬挂缩进 + 行距。
   若已 pip 安装 `rapidocr-onnxruntime`，无 vendor 也可直接用
 - **多显示器 + 高 DPI**：遮罩覆盖整个虚拟桌面（双屏均可框选）；画布逻辑坐标与
   快照物理像素按比例线性映射，Windows 高 DPI 缩放（如 150%）下选区不错位
-- **英文整句 → 句子模式**（≥3 词）：原句展示 + 词组置顶 + 实义词逐个可点击查词，
-  虚词（I/a/the…）自动淡化；单词/短语照旧直查；中文识别结果整段进中文反查
+- **英文整句 → 句子模式**（≥3 词）：原句展示 + 与组合查询同一套行结构
+  （词组短释义 + 剩余实词短释义，点击任意一行查完整词条）；
+  单词/短语照旧直查；中文识别结果整段进中文反查
 - **取词弹窗**：识别完成后在框选位置原地弹出结果小窗——顶部识别原文 +
   一键「复制原文」，词组置顶、逐词中文释义；Esc / 点击其他位置自动关闭，
   15 秒超时兜底，弹窗位置贴近选区、自动钳制在屏幕内
@@ -112,13 +114,21 @@ SYN/OPP 标签着色、悬挂缩进 + 行距。
 
 ### 离线发音
 
-查词功能里两处用到模糊串匹配（拼写建议、多词查询去垃圾建议）：引入
-[RapidFuzz](https://github.com/rapidfuzz/RapidFuzz)（MIT，C++ 实现）作为
-**可选加速**——`pip install rapidfuzz` 后走 C++ 评分且多词查询按词集合计分
-（`token_set_ratio`）；未安装时自动回退 `difflib`，功能可用只是慢且无 token 感知。
-
 查词后点「🔊 发音」朗读当前单词。使用 Windows 自带 SAPI TTS
 （优先英文语音，如 Microsoft Zira），**完全离线**，零依赖。
+
+### 可选离线整句译文
+
+组合查询与截图整句视图的注释行之下，可再并列一层「整句译文」：
+
+- **可选打包，核心不依赖**：用 CTranslate2（MIT）在 CPU/int8 上跑
+  OPUS-MT / Argos 的 en→zh 模型（约 67–80MB）；模型与推理库放在
+  `vendor/mt/`（wheels 首次使用自动解压，不联网、不进 site-packages），
+  缺失时译文层整体不显示，查词与组装照常可用
+- **两层并列，互不覆盖**：词库组装的词组/单词注释行完整保留，
+  译文仅作为额外参考块附加其下，标注「离线模型，仅供参考」
+- 放置路径、SHA-256 校验、许可证见 `vendor/mt/README.md` 与
+  `vendor/mt/NOTICE.md`
 
 ### 快捷键
 
@@ -154,6 +164,8 @@ python tests/test_affix.py        # 29 项：词缀引擎全链路 + 真实 en_U
 python tests/test_hotkeys.py      # 21 项：热键绑定、队列分发、隐藏/恢复全链路
 python tests/test_tips.py         # 11 项：输入联想（需图形环境 DISPLAY=:99）
 python tests/test_ocr.py          # 7 项：OCR 查词链路（需图形环境 + OCR 运行库）
+python tests/test_assembly.py     # 31 项：组合查询/最长词组/句视图一致（自带夹具，无需大词库）
+python tests/test_offline_mt.py   # 10 项：离线译文层降级与并列渲染（假翻译器，无需真实模型）
 python tests/test_ocr_vendor.py   # 25 项：vendor wheel 选包矩阵/解压/导入
 python tests/test_snip_popup.py   # 24 项：取词弹窗（需图形环境）
 ```
@@ -167,6 +179,7 @@ minidict/                      # 仓库根
 │   ├── dictlib.py             #   查词引擎：词库加载 / 归一化 / 中文反查 / MDX·StarDict / 历史·生词
 │   ├── affix.py               #   Hunspell 词缀引擎（词形还原 / 词族）
 │   ├── fuzzy.py               #   模糊匹配层（RapidFuzz 可选加速，difflib 回退）
+│   ├── offline_mt.py          #   可选离线英译中（CTranslate2，vendor/mt 发现与降级）
 │   ├── hotkeys.py             #   全局热键（F4 截图取词，Windows）
 │   └── ocr.py                 #   离线 OCR（RapidOCR，vendor wheels 零安装）
 ├── minidict.cmd               # Windows 双击启动器（pythonw -m minidict）

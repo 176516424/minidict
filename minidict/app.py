@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -44,6 +45,11 @@ TTS_SCRIPT = (
 SENSE_LINE = re.compile(r"^(\d+)[ ]+(★[ ]*)?(.*)$", re.S)
 LABEL_LINE = ("SYN", "OPP", "PHRASAL", "SEE", "USAGE")
 CN_GLYPH = re.compile(r"[\u4e00-\u9fff]")
+# 词性标记行（整行就是词性缩写）：n. / v. / vi. / adj. / phr v. 等。
+# 渲染时若同一数据行尾部带中文释义，则同行合并（「n. 资源」）而非折成两行
+POS_WORD = re.compile(
+    r"(?:phr(?:ase)?\s*v(?:erb)?|adj|adv|conj|pron|interj|prep|art|aux|abbr"
+    r"|pl|sing|num|vi|vt|n|v|u|c)\.?", re.I)
 
 # 截图整句模式：虚词淡化（不作为自动主查询，但仍可点击查词）
 STOPWORDS = {
@@ -255,15 +261,24 @@ class MiniDictApp:
 
         frame = ttk.Frame(win, padding=(12, 0, 12, 0))
         frame.pack(fill="both", expand=True)
-        lb = tk.Listbox(frame, font=("Segoe UI", 13), activestyle="dotbox")
-        lb.pack(fill="both", expand=True, side="left")
-        sb = ttk.Scrollbar(frame, command=lb.yview)
-        sb.pack(fill="y", side="right")
-        lb.configure(yscrollcommand=sb.set)
-        for w in self.mywords.all():
-            lb.insert("end", w)
+        words = list(self.mywords.all())
+        if not words:
+            # 空态：还没有收藏
+            ttk.Label(frame, text="还没有收藏的单词\n\n查到词后点「☆ 加入我的单词」收藏",
+                      foreground="#888888", padding=12, justify="center"
+                      ).pack(fill="both", expand=True)
+        else:
+            lb = tk.Listbox(frame, font=("Segoe UI", 13), activestyle="dotbox")
+            lb.pack(fill="both", expand=True, side="left")
+            sb = ttk.Scrollbar(frame, command=lb.yview)
+            sb.pack(fill="y", side="right")
+            lb.configure(yscrollcommand=sb.set)
+            for w in words:
+                lb.insert("end", w)
 
         def lookup_sel():
+            if not words:
+                return
             sel = lb.curselection()
             if sel:
                 self.var.set(lb.get(sel[0]))
@@ -271,6 +286,8 @@ class MiniDictApp:
                 win.destroy()
 
         def remove_sel():
+            if not words:
+                return
             sel = lb.curselection()
             if not sel:
                 return
@@ -287,7 +304,8 @@ class MiniDictApp:
         ttk.Button(btns, text="查这个词", command=lookup_sel).pack(side="left")
         ttk.Button(btns, text="删除", command=remove_sel).pack(side="left", padx=8)
         ttk.Button(btns, text="关闭", command=win.destroy).pack(side="right")
-        lb.bind("<Double-Button-1>", lambda e: lookup_sel())
+        if words:
+            lb.bind("<Double-Button-1>", lambda e: lookup_sel())
 
     # ---------- UI ----------
     def _build_ui(self):
@@ -319,11 +337,18 @@ class MiniDictApp:
         self.entry.bind("<FocusOut>", lambda e: self.root.after(180, self._hide_tips))
         btnrow = ttk.Frame(top)
         btnrow.pack(anchor="e", pady=(6, 0))
-        ttk.Button(btnrow, text="🔊 发音", command=self._speak).pack(side="left")
+        speak_btn = ttk.Button(btnrow, text="🔊 发音", command=self._speak)
+        speak_btn.pack(side="left")
         self.star_btn = ttk.Button(btnrow, text="☆ 加入我的单词", command=self._toggle_star)
         self.star_btn.pack(side="left", padx=(8, 0))
-        ttk.Button(btnrow, text="查词", command=self._do_search).pack(side="left", padx=8)
-        ttk.Button(btnrow, text="📷 截图取词", command=self._snip_capture).pack(side="left")
+        search_btn = ttk.Button(btnrow, text="查词", command=self._do_search)
+        search_btn.pack(side="left", padx=8)
+        snap_btn = ttk.Button(btnrow, text="📷 截图取词", command=self._snip_capture)
+        snap_btn.pack(side="left")
+        # Tab 序：输入框 → 查词 → 截图取词 →（有当前词时）收藏 → 发音 →
+        # 结果区 → 底栏（Tk 焦点顺序跟随窗口堆栈，顶者先获焦）
+        for w in (speak_btn, self.star_btn, snap_btn, search_btn, self.entry):
+            w.lift()
 
         # 中部：结果
         mid = ttk.Frame(root, padding=(14, 6, 14, 6))
@@ -337,18 +362,38 @@ class MiniDictApp:
         scroll = ttk.Scrollbar(mid, command=self.text.yview)
         scroll.pack(fill="y", side="right")
         self.text.configure(yscrollcommand=scroll.set)
-        self.text.tag_config("word", font=("Segoe UI", 16, "bold"), foreground="#1a5fb4")
+        # 词条分层排版（2026-12-03 规格）：
+        # 查询词 18 粗近黑 / 词典词头 14 粗 + 间隔点次要色 / 音标 12 灰 /
+        # 词性句型 11 斜体灰 / 义项号 12 粗蓝 / 释义 12 / 中文独立灰行
+        self.text.tag_config("head", font=("Segoe UI", 18, "bold"),
+                             foreground="#1a1a1a")            # 查询词（主词头）
+        self.text.tag_config("word", font=("Segoe UI", 14, "bold"),
+                             foreground="#1a5fb4")            # 可点词（词组行/反查/建议）
+        self.text.tag_config("hw", font=("Segoe UI", 14, "bold"),
+                             foreground="#1a1a1a")            # 词典词头（节内）
+        self.text.tag_config("hw_sep", font=("Segoe UI", 14, "bold"),
+                             foreground="#9a9a9a")            # 词头间隔点（次要色）
+        self.text.tag_config("ipa", font=("Segoe UI", 12),
+                             foreground="#555555")            # 音标（Segoe UI 自带 IPA）
+        self.text.tag_config("pos", font=("Segoe UI", 11, "italic"),
+                             foreground="#555555")            # 词性/句型/语法标注
         self.text.tag_config("dict", foreground="#888888", font=("Segoe UI", 10))
-        self.text.tag_config("def", foreground="#222222", lmargin1=6)
+        self.text.tag_config("def", foreground="#222222", lmargin1=6, lmargin2=6)
+        self.text.tag_config("asm_title", font=("Segoe UI", 12, "bold"),
+                             foreground="#1a5fb4")
         self.text.tag_config("miss", foreground="#c01c28")
+        self.text.tag_config("sep", foreground="#e0e0e0")     # 词库节间分隔线
         # Oxford 式排版：义项 / 例句 / 译文
         self.text.tag_config("sen_num", font=("Segoe UI", 12, "bold"), foreground="#1a5fb4")
         self.text.tag_config("sen", lmargin1=6, lmargin2=28)
         self.text.tag_config("ex_mark", font=("Segoe UI", 12, "bold"), foreground="#26a269")
         self.text.tag_config("ex", lmargin1=26, lmargin2=26, foreground="#333333")
         self.text.tag_config("cn", lmargin1=26, lmargin2=26, foreground="#6a6a6a")
+        # 纯中文行（前面没有英文正文可对齐）：与普通正文同边距，避免孤行中文悬空
+        self.text.tag_config("cn_flat", lmargin1=6, lmargin2=6, foreground="#6a6a6a")
         self.text.tag_config("lbl", font=("Segoe UI", 11, "bold"), foreground="#b14500", lmargin1=26)
-        self.text.configure(spacing1=2, spacing3=5)
+        self.text.tag_config("welcome_tip", font=("Segoe UI", 14), foreground="#555555")
+        self.text.configure(spacing1=2, spacing3=8)
 
         # 底部栏的状态与按钮（bottom 已在顶部创建并固定到底部）
         self.status = ttk.Label(bottom, text="", foreground="#555555")
@@ -604,6 +649,13 @@ class MiniDictApp:
             for r in rows:
                 r.destroy()
             rows.clear()
+            if not self.dicts:
+                # 空态：没有任何已导入词库（含内置）
+                empty = ttk.Label(frame, text="暂无已导入词库\n\n点下方「导入词库…」添加",
+                                  foreground="#888888", padding=12, justify="center")
+                empty.pack(fill="both", expand=True)
+                rows.append(empty)      # 占位，rebuild 时统一销毁
+                return
             for i, (d, meta) in enumerate(list(zip(self.dicts, self._metas))):
                 row = ttk.Frame(frame)
                 row.pack(fill="x", pady=2)
@@ -666,16 +718,24 @@ class MiniDictApp:
 
         frame = ttk.Frame(win, padding=(12, 0, 12, 0))
         frame.pack(fill="both", expand=True)
-        lb = tk.Listbox(frame, font=("Segoe UI", 12), activestyle="dotbox")
-        lb.pack(fill="both", expand=True, side="left")
-        sb = ttk.Scrollbar(frame, command=lb.yview)
-        sb.pack(fill="y", side="right")
-        lb.configure(yscrollcommand=sb.set)
         items = self.history.recent(200)
-        for it in items:
-            lb.insert("end", f"{it['word']}   ({it['time']})")
+        lb = None
+        if not items:
+            # 空态：还没有历史
+            ttk.Label(frame, text="暂无查词历史", foreground="#888888",
+                      padding=12, justify="center").pack(fill="both", expand=True)
+        else:
+            lb = tk.Listbox(frame, font=("Segoe UI", 12), activestyle="dotbox")
+            lb.pack(fill="both", expand=True, side="left")
+            sb = ttk.Scrollbar(frame, command=lb.yview)
+            sb.pack(fill="y", side="right")
+            lb.configure(yscrollcommand=sb.set)
+            for it in items:
+                lb.insert("end", f"{it['word']}   ({it['time']})")
 
         def lookup_sel():
+            if lb is None:
+                return
             sel = lb.curselection()
             if sel:
                 self.var.set(items[sel[0]]["word"])
@@ -683,6 +743,8 @@ class MiniDictApp:
                 win.destroy()
 
         def clear_all():
+            if not items:
+                return
             if messagebox.askyesno("清空历史", "确定清空全部查词历史？"):
                 self.history.clear()
                 lb.delete(0, "end")
@@ -693,21 +755,16 @@ class MiniDictApp:
         ttk.Button(btns, text="查这个词", command=lookup_sel).pack(side="left")
         ttk.Button(btns, text="清空", command=clear_all).pack(side="left", padx=8)
         ttk.Button(btns, text="关闭", command=win.destroy).pack(side="right")
-        lb.bind("<Double-Button-1>", lambda e: lookup_sel())
+        if lb is not None:
+            lb.bind("<Double-Button-1>", lambda e: lookup_sel())
 
     def _show_welcome(self):
+        """短空态：两行提示（不写成功能说明书）。"""
         self.current_word = ""
         self._update_star()
         self.text.delete("1.0", "end")
-        self.text.insert("1.0", "MiniDict 最小词典\n\n", "word")
-        self.text.insert("end", "功能：\n", "def")
-        self.text.insert("end", "  1. 查词 —— 输入英文单词查释义；输入中文（如「词典」）可反查英文单词\n", "def")
-        self.text.insert("end", "  2. 词形还原 —— 查 running 也能找到 run；支持 * ? 通配符（如 app*）\n", "def")
-        self.text.insert("end", "  3. 发音 —— 点「🔊 发音」离线朗读当前单词\n", "def")
-        self.text.insert("end", "  4. 导入词库 —— 「词库管理」→「导入词库…」，支持 CSV/TSV/JSON/TXT/StarDict/MDX\n", "def")
-        self.text.insert("end", "  5. 我的单词 —— 查到词后点「☆ 加入我的单词」收藏\n", "def")
-        self.text.insert("end", "  6. 历史 —— 底部「历史」查看最近查过的词\n\n", "def")
-        self.text.insert("end", "内置词库已就绪，直接输入单词即可查词。\n", "dict")
+        self.text.insert("1.0", "输入单词，或输入中文反查英文词\n", "welcome_tip")
+        self.text.insert("end", "F4 截图取词 · Ctrl+O 唤起主窗 · Ctrl+F 聚焦输入\n", "dict")
 
     # ---------- 释义渲染 ----------
     @staticmethod
@@ -720,6 +777,145 @@ class MiniDictApp:
         if re.findall(r"[A-Za-z]{3,}", tail):
             return s, ""  # 尾部混有大段英文（如例句内嵌括号说明），不切
         return s[:m.start()].rstrip(), tail.strip()
+
+    # ---------- Oxford 扁平条目分层解析（词头/音标/词性/义项/中文/例句） ----------
+    # Oxford8.csv 是单行扁平文本；O8C.mdx 导出更碎（一 token 一行）。
+    # 两者统一重组为扁平文本后按结构切块渲染；尾部重复词形+音标清理。
+    _HEAD_IPA = re.compile(
+        r"^(?P<hw>[A-Za-z·][A-Za-z·'\-]*)\s+/(?P<ipa>[^/]+)/(?P<rest>.*)$", re.S)
+    _INLINE_SENSE = re.compile(r"(?:^|\s)(?P<num>\d+)\s+(?=[A-Za-z('（])")
+    _POS_TAIL_REGION = re.compile(
+        r"^(?P<pos>.*?\(\s*(?:NAmE|BrE)\s*\))\s+(?P<rest>.+)$", re.S)
+    _SENSE_LABEL = re.compile(
+        r"^(?P<label>[A-Za-z][A-Za-z'\-]*\s*\([^)]*\))\s+(?P<rest>.+)$", re.S)
+    _POS_WORDS = {"noun", "verb", "adjective", "adj", "adverb", "adv",
+                  "preposition", "conjunction", "pronoun", "exclamation",
+                  "determiner", "modal", "auxiliary", "phrase", "prefix",
+                  "suffix", "number", "linking", "see", "also"}
+    # 尾部重复段：词形表 + 重复词头 + 重复音标（如
+    # "credential credentials cre·den·tial / krəˈdenʃl ; NAmE krəˈdenʃl /"）
+    # 词头 token 含间隔点 ·（cre·den·tial），缺失会让尾部清理回溯失败
+    _TAIL_REPEAT = re.compile(
+        r"(?:\s+[A-Za-z·][A-Za-z·'\-]*){1,8}\s+/[^/]+/\s*$")
+
+    @staticmethod
+    def _is_oxford_ipa(ipa: str) -> bool:
+        """Oxford 音标特征：UK/US 分号或 NAmE/BrE 标注。"""
+        return ";" in ipa or "NAmE" in ipa or "BrE" in ipa
+
+    @classmethod
+    def _rejoin_fragment(cls, defi: str) -> str:
+        """MDX 碎片条目（一 token 一行，第 2 行是孤立的 "/"）重组为扁平文本。"""
+        lines = [l.strip() for l in defi.split("\n") if l.strip()]
+        if len(lines) < 4 or lines[1] != "/":
+            return defi
+        return " ".join(lines)
+
+    @classmethod
+    def _is_oxford_entry(cls, defi: str) -> bool:
+        """Oxford 扁平形态：开头是「词头 + /音标/」且音标带 Oxford 特征。"""
+        first = cls._rejoin_fragment(defi).split("◆", 1)[0].strip()
+        m = cls._HEAD_IPA.match(first)
+        return bool(m and cls._is_oxford_ipa(m.group("ipa")))
+
+    @classmethod
+    def _strip_tail_repeat(cls, line: str) -> str:
+        """删尾部重复段（词形表+重复词头+重复音标），避免「同一内容两遍」。"""
+        m = re.search(r"/([^/]+)/\s*$", line)
+        if m and cls._is_oxford_ipa(m.group(1)):
+            return cls._TAIL_REPEAT.sub("", line).rstrip()
+        return line
+
+    def _insert_entry(self, defi: str):
+        """词条渲染分发：Oxford 扁平条目走分层解析，其余走逐行渲染。"""
+        if self._is_oxford_entry(defi):
+            self._insert_oxford_definition(defi)
+        else:
+            self._insert_definition(defi)
+
+    def _insert_headword(self, hw: str):
+        """词头渲染：间隔点用次要色（cre·den·tial）。"""
+        for p in re.split(r"(·)", hw):
+            if not p:
+                continue
+            self.text.insert("end", p, "hw_sep" if p == "·" else "hw")
+
+    def _insert_oxford_definition(self, defi: str):
+        """Oxford 条目分层渲染。◆ 分段：首段是主段（词头/音标/词性/义项），
+        其余段为例句或被 ◆ 隔开的后续义项（Oxford 导出里义项 2 常跟在
+        例句后面）。"""
+        text = self._rejoin_fragment(defi)
+        segments = [seg.strip() for seg in text.split("◆") if seg.strip()]
+        for si, seg in enumerate(segments):
+            if si == 0:
+                self._insert_oxford_main(seg)
+            elif re.match(r"^\d+\s+[A-Za-z('（]", seg):
+                # 被 ◆ 隔开的后续义项段（含尾部重复，先清理）
+                self._insert_inline_sense(self._strip_tail_repeat(seg))
+            else:
+                self._insert_example_segment(seg)
+
+    def _insert_oxford_main(self, seg: str):
+        """主段：词头 + 音标 + 词性/句型 + 若干 inline 义项。"""
+        seg = self._strip_tail_repeat(seg)
+        m = self._HEAD_IPA.match(seg)
+        rest = seg
+        if m and self._is_oxford_ipa(m.group("ipa")):
+            self._insert_headword(m.group("hw"))
+            self.text.insert("end", " ", "hw")
+            self.text.insert("end", "/" + m.group("ipa").strip() + "/", "ipa")
+            self.text.insert("end", "\n")
+            rest = m.group("rest").strip()
+        senses = list(self._INLINE_SENSE.finditer(rest))
+        pos_part = rest[:senses[0].start()].strip() if senses else rest.strip()
+        if pos_part:
+            self._insert_pos_and_def(pos_part)
+        for s in senses:
+            self._insert_inline_sense(rest[s.start():].strip())
+
+    def _insert_pos_and_def(self, part: str):
+        """紧缩条目的词性/句型段：拆成 词性行 + 英文释义行 + 中文行。
+        「verb credential sb ( NAmE) to provide sb with credentials 提供证明书」
+        → 词性行 / 释义行 / 中文行，不再整段黏住。"""
+        m = self._POS_TAIL_REGION.match(part)
+        if m:                                   # 区域标注收尾：其后是释义
+            self.text.insert("end", m.group("pos") + "\n", "pos")
+            def_en, def_cn = self._split_cn(m.group("rest"))
+            self.text.insert("end", def_en + "\n", "def")
+            if def_cn:
+                self.text.insert("end", def_cn + "\n", "cn_flat")
+            return
+        en, cn = self._split_cn(part)
+        # 纯词性/标注段（noun [plural ] 等）或无区域标注的词性+模板
+        self.text.insert("end", en + "\n", "pos")
+        if cn:
+            self.text.insert("end", cn + "\n", "cn_flat")
+
+    def _insert_inline_sense(self, seg: str):
+        """inline 义项段：「1 credentials (as/for sth) the qualities… 资格；资历」。"""
+        m = re.match(r"^(\d+)\s+(.*)$", seg, re.S)
+        if not m:
+            return
+        num, rest = m.group(1), m.group(2)
+        en, cn = self._split_cn(rest)
+        lab = None
+        ml = self._SENSE_LABEL.match(en)
+        if ml:
+            lab, en = ml.group("label"), ml.group("rest")
+        self.text.insert("end", f"{num} ", "sen_num")
+        if lab:
+            self.text.insert("end", lab + " ", "pos")
+        self.text.insert("end", en + "\n", "sen")
+        if cn:
+            self.text.insert("end", cn + "\n", "cn")
+
+    def _insert_example_segment(self, seg: str):
+        """例句段：「He has all the credentials for the job. 他做这项工作完全够格。」"""
+        en, cn = self._split_cn(seg)
+        self.text.insert("end", "◆ ", "ex_mark")
+        self.text.insert("end", en + "\n", "ex")
+        if cn:
+            self.text.insert("end", cn + "\n", "cn")
 
     def _insert_definition(self, defi: str):
         prev_ex = False
@@ -757,6 +953,17 @@ class MiniDictApp:
                 continue
             prev_ex = False
             en, cn = self._split_cn(s)  # 普通行也尝试拆行尾中文（词组释义整行的情况）
+            if not en and cn:
+                # 纯中文行（无英文正文可对齐）：不套 26px 缩进，与普通正文对齐，
+                # 避免「资源」这类孤行中文悬空缩进（cn 的 26px 是给义项/例句下方的译文用的）
+                self.text.insert("end", cn + "\n", "cn_flat")
+                continue
+            if cn and POS_WORD.fullmatch(en):
+                # 词性标记行（n. / v. / adj. …）直接跟中文：同行渲染「n. 资源」，
+                # 不再把中文甩到下一行 26px 缩进处（那里没有英文正文可对齐）
+                self.text.insert("end", en + " ", "def")
+                self.text.insert("end", cn + "\n", "cn")
+                continue
             self.text.insert("end", en + "\n", "def")
             if cn:
                 self.text.insert("end", cn + "\n", "cn")
@@ -878,6 +1085,24 @@ class MiniDictApp:
 
     def _snip_ocr(self, bbox, img=None):
         from minidict import ocr as ocrmod
+        busy = None
+        if bbox:
+            # 识别期间的「正在识别…」浮窗（贴选区中心），避免空白假死
+            try:
+                busy = tk.Toplevel(self.root)
+                busy.wm_overrideredirect(True)
+                try:
+                    busy.attributes("-topmost", True)
+                except Exception:
+                    pass
+                tk.Label(busy, text="正在识别…", bg="#ffffff", fg="#555555",
+                         font=("Segoe UI", 12), padx=14, pady=8,
+                         relief="solid", bd=1).pack()
+                busy.wm_geometry(f"+{(bbox[0] + bbox[2]) // 2 - 55}"
+                                 f"+{(bbox[1] + bbox[3]) // 2 - 20}")
+                self.root.update()
+            except Exception:
+                busy = None
         try:
             if img is None:
                 img = ocrmod.grab_screen(bbox)
@@ -886,6 +1111,9 @@ class MiniDictApp:
             self._restore_after_snip()
             self.status.config(text=f"识别失败：{e}", foreground="#c01c28")
             return
+        finally:
+            if busy is not None and busy.winfo_exists():
+                busy.destroy()
         if not text:
             self._restore_after_snip()
             self.status.config(text="未识别出文字", foreground="#c01c28")
@@ -964,13 +1192,6 @@ class MiniDictApp:
         t = re.sub(r"<[^>]+>", " ", definition)             # 剥 HTML 标签（MDX 转 CSV 常见）
         t = re.sub(r"/[^/\n]{1,60}/", " ", t)               # 去音标 /ˈriːəli/
         t = re.sub(r"\b(NAmE|BrE)\b", " ", t)
-        first_cjk = re.search(r"[\u4e00-\u9fff]", t)
-        prefix = ""
-        if first_cjk:
-            head = t[: first_cjk.start()].strip()
-            # 词性缩写恒含句点（n. / v./n. / adj.），据此排除 See 等普通英文词
-            if head and len(head) <= 12 and "." in head and re.fullmatch(r"[A-Za-z./&\s]+", head):
-                prefix = head + " "
 
         # 单行词条（短语词条转换时整条一行）：在中文句后的英文例句处断行，
         # 使义项/例句各成一行，才能逐行判定
@@ -991,6 +1212,16 @@ class MiniDictApp:
                 parts.append((bool(cls.SENSE_HEAD.match(part.strip())),
                               part.strip()))
             lines_parts.append((s, parts))
+
+        # 词性前缀从过滤后的文本取（HELP/◆/See 行已剔除）——否则 on 的
+        # 「prep.\nHELP 」这类残头会被当成词性带出
+        first_cjk = re.search(r"[\u4e00-\u9fff]", "\n".join(raw for raw, _ in lines_parts))
+        prefix = ""
+        if first_cjk:
+            head = "\n".join(raw for raw, _ in lines_parts)[: first_cjk.start()].strip()
+            # 词性缩写恒含句点（n. / v./n. / adj.），据此排除 See 等普通英文词
+            if head and len(head) <= 12 and "." in head and re.fullmatch(r"[A-Za-z./&\s]+", head):
+                prefix = head + " "
         structured = any(is_s and cls.GLOSS_RUN.search(p)
                          for _, line in lines_parts for is_s, p in line)
 
@@ -1025,12 +1256,46 @@ class MiniDictApp:
                 i = max(cut.rfind("；"), cut.rfind(" / "))
                 out = (cut[:i].rstrip(" ；/") if i > 10 else cut) + "…"
             return out
-        t = re.sub(r"\s+", " ", definition).strip()
+        t = re.sub(r"\s+", " ", t).strip()   # 英文兜底也用已清洗文本（无音标/HTML/NAmE）
         if len(t) > 70:
             cut = t[:70]
             i = cut.rfind(" ")
             t = (cut[:i] if i > 20 else cut) + "…"
         return t
+
+    def _resolve_shortform(self, word: str, definition: str, display) -> str | None:
+        """无中文词条的交叉引用解析：it's = 'short form 1 it is 2 it has'、
+        can't = 'short form cannot' 这类词条本身没有中文释义，解出指向词，
+        逐级（全短语 → 前 2 词 → 首 1 词）兜底查到中文为止。
+        返回短释义（多指向词 ' / ' 连接），解不出返回 None。"""
+        t = re.sub(r"/[^/\n]{1,60}/", " ", definition)      # 去音标
+        t = re.sub(r"<[^>]+>", " ", t)                       # 剥 HTML
+        m = re.search(r"short form\s+(.+)$", t, re.I) or re.search(r"\b=\s*(.+)$", t)
+        if not m:
+            return None
+        wnorm = word.casefold().replace("'", "")
+        out: list[str] = []
+        for ref in re.split(r"\s+\d+\s+|/|;", m.group(1)):
+            # 指向词里去掉与词头重复的部分（'it has it's' → 'it has'）
+            toks = [tk for tk in re.findall(r"[A-Za-z']+", ref)
+                    if tk.casefold().replace("'", "") != wnorm]
+            if not toks:
+                continue
+            for cand in (" ".join(toks[:2]), toks[0]):
+                if not cand:
+                    continue
+                for d in display:
+                    ents = d.lookup(cand)
+                    if ents:
+                        gloss = self._plain_zh(ents[0].definition)
+                        if HAS_CJK.search(gloss) and gloss not in out:
+                            out.append(gloss)
+                        break                       # 命中该候选即不再查下一个词库
+                if len(out) >= 2:
+                    break
+            if len(out) >= 2:
+                break
+        return " / ".join(out) if out else None
 
     def _lookup_zh(self, word: str) -> tuple[str, str] | None:
         """快速取释义：显示词库直查 -> 词形还原兜底 -> 多词走词组词条。返回 (实际命中的词, 中文释义)。"""
@@ -1039,7 +1304,12 @@ class MiniDictApp:
             for d in display:
                 found = d.lookup(w)
                 if found:
-                    return w, self._plain_zh(found[0].definition)
+                    gloss = self._plain_zh(found[0].definition)
+                    if not HAS_CJK.search(gloss):   # 缩写等无中文词条：解析交叉引用
+                        alt = self._resolve_shortform(word, found[0].definition, display)
+                        if alt:
+                            return w, alt
+                    return w, gloss
         if " " in word:     # 多词：直查未命中时走词组匹配（feel like -> feel like sth）
             for d in display:
                 ents = self._phrase_entries(d, word)
@@ -1088,21 +1358,21 @@ class MiniDictApp:
 
         pop = tk.Toplevel(self.root)
         pop.wm_overrideredirect(True)
-        pop.configure(background="#fffff0")
+        pop.configure(background="#ffffff")
         try:
             pop.attributes("-topmost", True)
         except Exception:
             pass
-        frm = tk.Frame(pop, bg="#fffff0", padx=10, pady=8)
+        frm = tk.Frame(pop, bg="#ffffff", padx=10, pady=8)
         frm.pack(fill="both", expand=True)
 
         # 顶部：识别原文 + 复制按钮
-        head = tk.Frame(frm, bg="#fffff0")
+        head = tk.Frame(frm, bg="#ffffff")
         head.pack(fill="x")
-        tk.Label(head, text="📷 ", bg="#fffff0").pack(side="left")
+        tk.Label(head, text="📷 ", bg="#ffffff").pack(side="left")
         raw = text if len(text) <= 48 else text[:48] + "…"
-        tk.Label(head, text=raw, bg="#fffff0", fg="#333333",
-                 font=("Segoe UI", 11, "bold"), wraplength=360, justify="left"
+        tk.Label(head, text=raw, bg="#ffffff", fg="#333333",
+                 font=("Segoe UI", 11, "bold"), wraplength=380, justify="left"
                  ).pack(side="left", fill="x", expand=True)
 
         def copy_text():
@@ -1119,17 +1389,17 @@ class MiniDictApp:
 
         # 逐词释义
         for w, zh in rows[:6]:
-            line = tk.Frame(frm, bg="#fffff0")
+            line = tk.Frame(frm, bg="#ffffff")
             line.pack(fill="x", pady=(5, 0))
-            tk.Label(line, text=w, bg="#fffff0", fg="#1a5fb4",
-                     font=("Segoe UI", 12, "bold")).pack(side="left")
-            tk.Label(line, text=zh, bg="#fffff0", fg="#444444",
-                     font=("Microsoft YaHei", 11), wraplength=330,
+            tk.Label(line, text=w, bg="#ffffff", fg="#1a5fb4",
+                     font=("Segoe UI", 13, "bold")).pack(side="left")
+            tk.Label(line, text=zh, bg="#ffffff", fg="#444444",
+                     font=("Microsoft YaHei", 11), wraplength=340,
                      justify="left", anchor="w").pack(side="left", fill="x",
                                                       expand=True, padx=(8, 0))
 
         # 底部操作
-        foot = tk.Frame(frm, bg="#fffff0")
+        foot = tk.Frame(frm, bg="#ffffff")
         foot.pack(fill="x", pady=(8, 0))
 
         def open_main():
@@ -1140,7 +1410,7 @@ class MiniDictApp:
         tk.Button(foot, text="主窗查看完整释义", command=open_main, relief="flat",
                   bg="#eef3fb", fg="#1a5fb4", font=("Segoe UI", 9),
                   cursor="hand2").pack(side="left")
-        tk.Label(foot, text="Esc 关闭", bg="#fffff0", fg="#999999",
+        tk.Label(foot, text="Esc 关闭", bg="#ffffff", fg="#999999",
                  font=("Segoe UI", 9)).pack(side="right")
 
         # 定位：框选区域下方；放不下则上方；水平钳制在屏幕内
@@ -1290,6 +1560,8 @@ class MiniDictApp:
             self.tip_list = None
             self._tip_items = []
 
+    # ---------- 查词主流程（形态分发：word / multi / sentence / zh） ----------
+
     def _active_dicts(self):
         return [d for d, m in zip(self.dicts, self._metas) if m.get("enabled", True)]
 
@@ -1345,12 +1617,23 @@ class MiniDictApp:
         if not results:
             self.current_word = ""
             self._update_star()
-            # 多词整句落空 → 组装查询：最长已有词组 + 剩余实词，分行展示
+            # 多词/整句落空 → 按形态分发：multi 走紧凑卡片，sentence 走句子视图
             assembly = None
             if " " in word and not HAS_CJK.search(word):
                 assembly = self._sentence_assembly(word)
             if assembly:
-                self._render_assembly(word, assembly)
+                kind = self._query_kind(word)
+                if kind == "sentence":
+                    tokens = re.findall(r"[A-Za-z][A-Za-z'-]*", word)
+                    self._render_sentence_view(word, tokens, assembly)
+                else:
+                    self._render_assembly(word, assembly)
+                # 组装成功同样计入历史/收藏：收藏对象优先首个词组行
+                #（无词组行时用查询原句），历史记录查询原句。
+                self.current_word = self._assembly_current_word(assembly, word)
+                self._update_star()
+                if record:
+                    self.history.add(word)
                 return
             # 中文反查：释义含中文时，去反向索引里找英文词头
             zh_hits = []
@@ -1361,9 +1644,9 @@ class MiniDictApp:
                         if w.lower() not in seen:
                             seen.add(w.lower())
                             zh_hits.append((w, seg, d.name))
-            self.text.insert("end", f"未找到 “{word}”\n\n", "miss")
             if zh_hits:
-                self.text.insert("end", f"中文反查（释义含「{word}」的英文词，点击查词）：\n", "dict")
+                # 中文反查：顶上不再是红字「未找到」（反查命中即有结果）
+                self.text.insert("end", "未作为词头命中，下面是反查结果：\n", "dict")
                 for w, seg, dname in zh_hits[:40]:
                     tag = f"zh{len(zh_hits)}_{w}"
                     self.text.insert("end", f"  {w}", (tag, "word"))
@@ -1373,6 +1656,10 @@ class MiniDictApp:
                     self.text.tag_bind(tag, "<Enter>", lambda e: self.text.config(cursor="hand2"))
                     self.text.tag_bind(tag, "<Leave>", lambda e: self.text.config(cursor=""))
                 self.text.insert("end", "\n")
+            elif HAS_CJK.search(word):
+                self.text.insert("end", "反查无命中，换一个词试试\n", "miss")
+            else:
+                self.text.insert("end", f"未找到 “{word}”\n\n", "miss")
             # 拼写建议（借鉴欧路 SuggestMgr：编辑距离近似）+ 前缀提示
             sugg: list[str] = []
             for d in self._active_dicts():
@@ -1382,8 +1669,21 @@ class MiniDictApp:
                     sugg.extend(d.prefix(word, 8))
             sugg = sorted(dict.fromkeys(sugg), key=lambda s: (len(s), s))[:10]
             if sugg:
+                # 拼写建议做成可点击词，不连成一句普通正文
                 self.text.insert("end", "是不是想查：", "dict")
-                self.text.insert("end", "  ".join(sugg) + "\n", "def")
+                for i, sg in enumerate(sugg):
+                    if i:
+                        self.text.insert("end", "　")
+                    tg = f"sugg{i}"
+                    self.text.insert("end", sg, (tg, "word"))
+                    self.text.tag_bind(tg, "<Button-1>", lambda e, ww=sg: self._goto_word(ww))
+                    self.text.tag_bind(tg, "<Enter>", lambda e: self.text.config(cursor="hand2"))
+                    self.text.tag_bind(tg, "<Leave>", lambda e: self.text.config(cursor=""))
+                self.text.insert("end", "\n")
+            # 中文输入并列可选「中→英整句译文」层（任务 B 双向扩展），
+            # 放在反查/建议之后，与英文句视图的译文层位置一致
+            if HAS_CJK.search(word):
+                self._render_mt_block(word)
             return
 
         self.current_word = word
@@ -1391,15 +1691,18 @@ class MiniDictApp:
         if record:
             self.history.add(word)  # 查词历史（仅 Enter / 查词按钮 / 联想选中 / 点击跳词时记录）
         if fallback_word:
-            self.text.insert("end", word, "word")
+            self.text.insert("end", word, "head")
             self.text.insert("end", f"  → 词形还原：{fallback_word}\n\n", "dict")
         else:
-            self.text.insert("end", word, "word")
+            self.text.insert("end", word, "head")
             self.text.insert("end", f"\n\n", "def")
-        for dname, entries in results:
+        for idx, (dname, entries) in enumerate(results):
+            if idx:
+                # 词库节间分隔：每库一节，不放大后续库的词头
+                self.text.insert("end", "─" * 64 + "\n", "sep")
             self.text.insert("end", f"〔{dname}〕\n", "dict")
             for e in entries:
-                self._insert_definition(e.definition)
+                self._insert_entry(e.definition)
                 self.text.insert("end", "\n")
 
     def _goto_word(self, word: str):
@@ -1413,14 +1716,26 @@ class MiniDictApp:
     # 再补单词 please。明确标注这是组装推断，不是现成释义。
 
     def _sentence_assembly(self, word: str):
-        """整句查询落空时的组装行：[(词, '词组'|'词', 短释义)]。
+        """整句查询落空时的组装行：[(词, '词组'|'词', 短释义)]，按原句位置排序。
         组装不出任何行返回 None（走通用未找到视图）。"""
-        tokens = re.findall(r"[A-Za-z][A-Za-z'-]*", word)
+        spans = [(m.group(0), m.start())
+                 for m in re.finditer(r"[A-Za-z][A-Za-z'-]*", word)]
+        tokens = [t for t, _ in spans]
         if len(tokens) < 2:
             return None
-        phrase = self._phrase_query(tokens)     # 3-gram → 2-gram，最长已有词组优先
+        phrase = self._phrase_query(tokens)     # 最长已有词组优先（n 从 len→2）
         phrase_set = set(phrase.casefold().split()) if phrase else set()
-        rows: list[tuple[str, str, str]] = []
+        # 词组按其在原句中的位置排（不提前）；记录其覆盖的 token 下标
+        phrase_pos = -1
+        phrase_idx: set[int] = set()
+        if phrase:
+            pl = phrase.casefold().split()
+            for i in range(len(tokens) - len(pl) + 1):
+                if [t.casefold() for t in tokens[i:i + len(pl)]] == pl:
+                    phrase_pos = spans[i][1]
+                    phrase_idx = set(range(i, i + len(pl)))
+                    break
+        rows: list[tuple[int, str, str, str]] = []   # (位置, 词, 类别, 短释义)
         if phrase:
             gloss = ""
             for d in self._active_dicts():
@@ -1431,31 +1746,123 @@ class MiniDictApp:
                     gloss = self._plain_zh(ents[0].definition)
                     break
             if gloss:
-                rows.append((phrase, "词组", gloss))
-        seen = phrase_set if phrase else set()
-        for t in tokens:
-            if len(rows) >= 5:
+                rows.append((phrase_pos, phrase, "词组", gloss))
+        seen = set(phrase_set)
+        for i, (t, pos) in enumerate(spans):
+            if len(rows) >= 10:      # 组装行上限：整句实词多时不截腰
                 break
-            if t.lower() in STOPWORDS or t.casefold() in seen:
+            if i in phrase_idx or t.lower() in STOPWORDS or t.casefold() in seen:
                 continue
             hit = self._lookup_zh(t)
             if hit:
                 seen.add(hit[0].casefold())
-                rows.append((hit[0], "词", hit[1]))
-        return rows or None
+                rows.append((pos, hit[0], "词", hit[1]))
+        rows.sort(key=lambda r: r[0])
+        return [(w, k, g) for _, w, k, g in rows] or None
 
-    def _render_assembly(self, word: str, rows):
-        """渲染组装查询：每行一个词组/单词，点击查完整词条。"""
-        self.text.insert("end", "〔组合查询〕\n", "dict")
-        self.text.insert("end", f"{word}\n\n", "word")
-        self.text.insert(
-            "end",
-            f"“{word}” 本身不是词典词条；以下是按词组 + 单词组装的推断"
-            f"（点击任意一行查看完整词条）：\n\n",
-            "dict")
+    @staticmethod
+    def _query_kind(word: str) -> str:
+        """输入形态分类：'zh' 中文反查 / 'word' 单词 / 'multi' 多词(2-4) /
+        'sentence' 句子(≥5)。单词与整串命中的词组走完整词条视图，
+        multi/sentence 分别有专门的组装卡片与句子视图。"""
+        if HAS_CJK.search(word):
+            return "zh"
+        n = len(re.findall(r"[A-Za-z][A-Za-z'-]*", word))
+        if n >= 5:
+            return "sentence"
+        if n >= 2:
+            return "multi"
+        return "word"
+
+    @staticmethod
+    def _assembly_current_word(rows, word: str) -> str:
+        """收藏/星标对象：优先首个词组行（如 on hold），否则整句。"""
+        for w, kind, _ in rows:
+            if kind == "词组":
+                return w
+        return word
+
+    def _render_assembly(self, word: str, rows, label: str = "组合查询"):
+        """多词（2-4 词）未命中词条的**紧凑卡片**：查询只在灰色小标题出现一次，
+        不放大标题（输入框已有原句）；行按原句顺序。"""
+        n = len(re.findall(r"[A-Za-z][A-Za-z'-]*", word))
+        self.text.insert("end", f"〔{label} · {n} 词〕 ", "dict")
+        self.text.insert("end", f"{word}", ("asm_title", "word"))
+        self.text.insert("end", "  不是词条，按原句顺序组装：\n", "dict")
+        self._render_assembly_rows(rows, mt_source=word)
+
+    def _render_sentence_view(self, text: str, tokens: list[str], rows,
+                              label: str = "句子"):
+        """句子（≥5 词）的**专门视图**：
+        - 原句作主标题，只出现一次：词组高亮、虚词置灰、实词可点击；
+        - 注释行按原句位置排序并编号；
+        - 虚词/未命中词在覆盖行里交代；
+        - 底部并列可选整句译文层。"""
+        n = len(tokens)
+        self.text.insert("end", f"〔{label} · {n} 词〕\n", "dict")
+        # 标题：逐 token 上色——词组成员高亮（可点整组）、实词蓝可点、虚词灰
+        phrase = next((w for w, k, _ in rows if k == "词组"), "")
+        phr_words = set(phrase.casefold().split()) if phrase else set()
+        self.text.tag_config("sv_hl", font=("Segoe UI", 15, "bold"),
+                             foreground="#b14500")
+        self.text.tag_config("sv_w", font=("Segoe UI", 15),
+                             foreground="#1a5fb4")
+        self.text.tag_config("sv_stop", font=("Segoe UI", 15),
+                             foreground="#b0b0b0")
+        for m in re.finditer(r"[A-Za-z][A-Za-z'-]*", text):
+            t = m.group(0)
+            start = f"sv{m.start()}"
+            if t.casefold() in phr_words:
+                self.text.insert("end", t, (start, "sv_hl"))
+                self.text.tag_bind(start, "<Button-1>",
+                                   lambda e: self._goto_word(phrase))
+                self.text.tag_bind(start, "<Enter>",
+                                   lambda e: self.text.config(cursor="hand2"))
+                self.text.tag_bind(start, "<Leave>",
+                                   lambda e: self.text.config(cursor=""))
+            elif t.lower() in STOPWORDS:
+                self.text.insert("end", t, "sv_stop")
+            else:
+                self.text.insert("end", t, (start, "sv_w"))
+                self.text.tag_bind(start, "<Button-1>",
+                                   lambda e, ww=t: self._goto_word(ww))
+                self.text.tag_bind(start, "<Enter>",
+                                   lambda e: self.text.config(cursor="hand2"))
+                self.text.tag_bind(start, "<Leave>",
+                                   lambda e: self.text.config(cursor=""))
+            self.text.insert("end", " ")
+        self.text.insert("end", "\n", "def")
+        self.text.insert("end", "─" * 56 + "\n", "dict")
+        self.text.insert("end", "整句不是词条；按原句顺序逐词注释"
+                                "（点击任意一行查完整词条）：\n", "dict")
+        self._render_assembly_rows(rows, numbered=True)
+        # 覆盖行：交代未注释的词（虚词 + 没查到的实词），置于译文层之上
+        glossed = {w.casefold() for w, _, _ in rows}
+        glossed |= phr_words
+        missed = [t for t in tokens
+                  if t.casefold() not in glossed and t.lower() not in STOPWORDS]
+        stops = [t for t in tokens if t.lower() in STOPWORDS]
+        note = []
+        if stops:
+            note.append("虚词 " + " ".join(stops))
+        if missed:
+            note.append("词库未命中 " + " ".join(dict.fromkeys(missed)))
+        if note:
+            self.text.insert("end", "未注释：" + "；".join(note) + "\n\n", "dict")
+        self._render_mt_block(text)
+
+    def _render_assembly_rows(self, rows, mt_source: str | None = None,
+                              numbered: bool = False):
+        """组装行渲染：每行一个词组/单词 + 短释义，点击查完整词条。
+        输入框组合查询与句子视图共用同一套行结构；
+        mt_source 非空时其下追加可选离线整句译文层。"""
         for i, (w, kind, gloss) in enumerate(rows):
             tag = f"asm{i}"
-            self.text.insert("end", f"  {w}", (tag, "word"))
+            if numbered:
+                self.text.insert("end", f"  {i + 1}. ", "dict")
+            else:
+                self.text.insert("end", "  ", "def")
+            self.text.insert("end", w, (tag, "word"))
             if kind == "词组":
                 self.text.insert("end", " 〔词组〕", "dict")
             self.text.insert("end", f"  —  {gloss}\n", "def")
@@ -1463,6 +1870,8 @@ class MiniDictApp:
             self.text.tag_bind(tag, "<Enter>", lambda e: self.text.config(cursor="hand2"))
             self.text.tag_bind(tag, "<Leave>", lambda e: self.text.config(cursor=""))
         self.text.insert("end", "\n")
+        if mt_source:
+            self._render_mt_block(mt_source)
 
     # ---------- 截图整句模式（词组优先 + 逐词可点） ----------
 
@@ -1510,12 +1919,14 @@ class MiniDictApp:
         return self._fmt_phrase_entries(d.lookup(cand[0])) if cand else []
 
     def _phrase_query(self, tokens: list[str]) -> str:
-        """n-gram 词组优先：3 词 → 2 词连续组合，返回首个命中显示词库的词组。
-        如 'I really feel like having' 里提出 feel like（Oxford 有独立词条）。"""
+        """最长连续 n-gram 优先（n 从全部 token 向下到 2），返回首个命中
+        显示词库的词组。夹具/词库里若有四词词头，四词句应命中该四词组，
+        而不是先被其中的两词组截走；含 Oxford 式占位符尾巴容忍
+        （如 'I really feel like having' 提出 feel like → feel like sth）。"""
         display = [d for d in self._active_dicts() if getattr(d, "_mgr", None) is None]
         if not display:
             return ""
-        for n in (3, 2):
+        for n in range(len(tokens), 1, -1):
             for i in range(len(tokens) - n + 1):
                 gram = " ".join(tokens[i:i + n])
                 for d in display:
@@ -1524,15 +1935,31 @@ class MiniDictApp:
         return ""
 
     def _show_sentence(self, text: str, tokens: list[str]):
-        """句子模式视图：原句 + 一行可点查词（词组置顶）+ 自动查主查询。"""
+        """截图整句入口：与输入框同一套形态分发——multi 紧凑卡片 /
+        sentence 句子视图（原句标题 + 位置序编号行 + 覆盖行 + 译文层）。
+        组装不出任何行时退化为逐词可点 + 自动查首词。"""
+        rows = self._sentence_assembly(text)
+        self.text.delete("1.0", "end")
+        if rows:
+            # 历史/收藏行为与输入框一致：收藏对象优先首个词组行，
+            # 历史记原句；输入框回填首个词组（无词组行用首个实词）。
+            self.current_word = self._assembly_current_word(rows, text)
+            self._update_star()
+            self.var.set(self.current_word if self.current_word != text else
+                         next((t for t in tokens
+                               if t.lower() not in STOPWORDS), text))
+            self.history.add(text)
+            kind = self._query_kind(text)
+            if kind == "sentence":
+                self._render_sentence_view(text, tokens, rows, label="截图整句")
+            else:
+                self._render_assembly(text, rows, label="截图词组")
+            return
         phrase = self._phrase_query(tokens)
         phrase_set = set(phrase.casefold().split()) if phrase else set()
         content = [t for t in tokens
                    if t.lower() not in STOPWORDS and t.casefold() not in phrase_set]
         auto = phrase or (content[0] if content else (tokens[0] if tokens else ""))
-        self.text.delete("1.0", "end")
-        self.text.insert("end", "〔截图整句〕\n", "dict")
-        self.text.insert("end", f"{text}\n\n", "word")
         self.text.insert("end", "点击查词：", "dict")
         if phrase:
             self.text.insert("end", "【词组】", "dict")
@@ -1556,6 +1983,83 @@ class MiniDictApp:
             self.var.set(auto)
             self._render_results(auto, record=True, clear=False)
 
+    # ---------- 离线整句译文层（可选 · 异步，任务 B） ----------
+    # 与词库组装并列的独立一层：offline_mt 提供 CT2/OPUS-MT 推理，
+    # 本节只负责 UI 协作——占位符、轮询回填、过期丢弃。模型缺失整块不出现。
+
+    def _render_mt_block(self, text: str):
+        """整句译文层：组装/句视图注释行之下的单独一块。
+        **异步**：UI 线程只画「正在翻译…」占位符，translate 在后台线程跑
+        （首次含模型加载，之后是 CPU 推理），算完轮询回主线程回填。
+        模型或推理库缺失时整块不显示；两层并列，互不覆盖注释行。
+        seq 序号丢过期结果：连续查句时旧译文不得盖住新查询。"""
+        try:
+            from minidict import offline_mt
+        except Exception:
+            return
+        try:
+            if not offline_mt.model_dirs():
+                return               # 无模型：整块不出现（与同步版行为一致）
+        except Exception:
+            return
+        self._mt_seq = getattr(self, "_mt_seq", 0) + 1
+        seq = self._mt_seq
+        try:
+            direction = {"en>zh": "英→中", "zh>en": "中→英"}.get(
+                offline_mt.detect_direction(text), "")
+        except Exception:
+            direction = ""
+        hdr = ("整句译文（离线模型"
+               f"{('，' + direction) if direction else ''}，仅供参考）\n")
+        ph_tag = f"mt_ph{seq}"       # 占位符与标题同 tag：失败时整块可一次删净
+        self.text.insert("end", hdr, ("dict", ph_tag))
+        self.text.insert("end", "  正在翻译…\n\n", ("mt_ph", ph_tag, "def"))
+        # 线程安全设计：worker 只往普通 list append（GIL 原子），对 Tk 零接触；
+        # 主线程 _mt_poll 轮询取结果回填。不在 worker 里调 root.after——
+        # 那会从非主线程向 Tcl 注册回调，mainloop 未运行时直接 RuntimeError。
+        self._mt_results = getattr(self, "_mt_results", [])
+        self._mt_inflight = getattr(self, "_mt_inflight", 0) + 1
+        if not getattr(self, "_mt_polling", False):
+            self._mt_polling = True
+            self.root.after(60, self._mt_poll)
+
+        def _worker():
+            try:
+                out = offline_mt.translate(text)
+            except Exception:
+                out = None
+            self._mt_results.append((seq, ph_tag, direction, out))
+            self._mt_inflight -= 1
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _mt_poll(self):
+        """主线程轮询：取后台译文结果逐个回填；还有在飞的就继续排下一拍。"""
+        results = getattr(self, "_mt_results", [])
+        self._mt_results = []
+        for item in results:
+            self._mt_finished(*item)
+        if getattr(self, "_mt_inflight", 0) > 0:
+            self.root.after(60, self._mt_poll)
+        else:
+            self._mt_polling = False
+
+    def _mt_finished(self, seq: int, ph_tag: str, direction: str,
+                     out: str | None):
+        """译文后台完成回调（主线程执行）：过期结果只清残留占位符；
+        现役结果就地回填，失败/无输出时整块消失（与同步版行为一致）。"""
+        ranges = self.text.tag_ranges(ph_tag)
+        if not ranges:               # 屏已清空/占位符已被新渲染移走
+            return
+        start = str(ranges[0])
+        self.text.delete(ranges[0], f"{ranges[-1]}+1c")
+        if seq != getattr(self, "_mt_seq", 0) or not out:
+            return                   # 过期或失败：块整体不出现
+        hdr = ("整句译文（离线模型"
+               f"{('，' + direction) if direction else ''}，仅供参考）")
+        self.text.insert(start, hdr + "\n", "dict")
+        self.text.insert(f"{start}+1line", f"  {out}\n\n", "def")
+
 def main():
     root = tk.Tk()
     app = MiniDictApp(root)
@@ -1570,6 +2074,17 @@ def main():
         app.status.config(text=hint + "　", foreground="#1a5fb4")
     else:
         app.status.config(text=hint + "　", foreground="#555555")
+    # 空闲预加载默认方向（en>zh）模型：后台线程付掉首次查句的加载成本；
+    # 失败/无模型静默，不影响零依赖核心。只预载一个方向——
+    # 两方向都常驻会多一份模型内存（zh>en 仍在首次使用时懒加载）。
+    def _preload_mt():
+        time.sleep(1.5)              # 等首帧画完再占 CPU
+        try:
+            from minidict import offline_mt
+            offline_mt.preload("en>zh")
+        except Exception:
+            pass
+    threading.Thread(target=_preload_mt, daemon=True).start()
     root.mainloop()
 
 
