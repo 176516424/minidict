@@ -277,7 +277,6 @@ class MiniDictApp:
         self.status.pack(side="left")
         ttk.Button(bottom, text="我的单词", command=self._open_mywords).pack(side="right")
         ttk.Button(bottom, text="词库管理", command=self._open_dictmgr).pack(side="right", padx=8)
-        ttk.Button(bottom, text="导入词库…", command=self._on_import).pack(side="right")
         self._refresh_status()
         self._show_welcome()
 
@@ -335,7 +334,24 @@ class MiniDictApp:
                 rows.append(row)
 
         rebuild()
-        ttk.Button(win, text="关闭", command=win.destroy).pack(pady=(4, 10))
+        btns = ttk.Frame(win, padding=(12, 8, 12, 12))
+        btns.pack(fill="x")
+
+        def do_import():
+            path = filedialog.askopenfilename(
+                title="选择词库文件",
+                filetypes=[
+                    ("词库文件", "*.csv *.tsv *.txt *.json *.ifo *.dic"),
+                    ("StarDict 索引", "*.idx"),
+                    ("所有文件", "*.*"),
+                ],
+            )
+            if path:
+                self._import_path(path)
+                rebuild()
+
+        ttk.Button(btns, text="导入词库…", command=do_import).pack(side="left")
+        ttk.Button(btns, text="关闭", command=win.destroy).pack(side="right")
 
     def _show_welcome(self):
         self.current_word = ""
@@ -345,7 +361,7 @@ class MiniDictApp:
         self.text.insert("end", "功能：\n", "def")
         self.text.insert("end", "  1. 查词 —— 输入英文单词查释义；输入中文（如「词典」）可反查英文单词\n", "def")
         self.text.insert("end", "  2. 发音 —— 点「🔊 发音」离线朗读当前单词\n", "def")
-        self.text.insert("end", "  3. 导入词库 —— 点右下角按钮导入开放格式词库\n", "def")
+        self.text.insert("end", "  3. 导入词库 —— 右下角「词库管理」→「导入词库…」\n", "def")
         self.text.insert("end", "  4. 我的单词 —— 查到词后点「☆ 加入我的单词」收藏\n\n", "def")
         self.text.insert("end", "内置词库已就绪，直接输入单词即可查词。\n", "dict")
 
@@ -463,19 +479,6 @@ class MiniDictApp:
         self.var.set(word)
         self.entry.focus_set()
         self._do_search()
-
-    def _on_import(self):
-        path = filedialog.askopenfilename(
-            title="选择词库文件",
-            filetypes=[
-                ("词库文件", "*.csv *.tsv *.txt *.json *.ifo *.dic"),
-                ("StarDict 索引", "*.idx"),
-                ("所有文件", "*.*"),
-            ],
-        )
-        if path:
-            self._import_path(path)
-
 
 def main():
     root = tk.Tk()
