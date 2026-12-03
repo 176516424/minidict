@@ -35,3 +35,10 @@ vendor/runtime/
 vendor/wheels/
 vendor/*.zip
 *.zip
+
+# 离线译文 vendor（模型 ~70MB + wheels ~37MB，本地/Release 分发，不进 git；
+# README.md / NOTICE.md 说明文件保留在 git）
+vendor/mt/wheels/
+vendor/mt/models/
+vendor/mt/installed/
+vendor/mt/*.argosmodel
