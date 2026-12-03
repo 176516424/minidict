@@ -15,6 +15,15 @@ from __future__ import annotations
 import difflib
 
 try:
+    from minidict import optional
+    try:
+        optional.ensure_module("rapidfuzz", "rapidfuzz")  # 可选：vendor wheel 兜底
+    except Exception:
+        pass
+except Exception:
+    pass
+
+try:
     from rapidfuzz import fuzz, process  # type: ignore
     HAVE_RAPIDFUZZ = True
 except ImportError:          # 未安装时优雅降级

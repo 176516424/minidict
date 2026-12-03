@@ -283,6 +283,18 @@ class SnipMixin:
             return
         # 英文整句（≥3 词）走句子模式：词组优先 + 逐词可点；单词/短语直查首词
         tokens = re.findall(r"[A-Za-z][A-Za-z'-]*", text)
+        # 粘连串兜底：OCR 漏空格时整行只有一个 token，用可选 symspellpy 补空格。
+        # CJK 与正常文本不走此路径；缺库时等价现状。
+        segmented = False
+        if len(tokens) <= 1 and not HAS_CJK.search(text) and re.search(r"[A-Za-z]{16,}", text):
+            try:
+                from minidict import lemma
+                parts = lemma.segment(text)
+            except Exception:
+                parts = []
+            if len(parts) >= 2:
+                tokens = parts
+                segmented = True
         if HAS_CJK.search(text):
             mode = "cjk"
             query = text
@@ -293,7 +305,7 @@ class SnipMixin:
             mode = "word"
             query = tokens[0] if tokens else ""
         sniplog.log("decision", mode=mode, n_tokens=len(tokens), tokens=tokens,
-                    query=query, raw=text)
+                    query=query, raw=text, **({"segmented": True} if segmented else {}))
         if mode == "sentence":
             sniplog.end("sentence view")
             self._restore_after_snip()

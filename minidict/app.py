@@ -839,6 +839,22 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
                         if alt:
                             return w, alt
                     return w, gloss
+        # 词形候选全部落空：可选 simplemma 还原后直查一次（去重，缺库等价现状）
+        try:
+            from minidict import lemma
+            lw = lemma.lemmatize(word)
+        except Exception:
+            lw = None
+        if lw and normalize(lw) not in {normalize(w) for w in word_forms(word)}:
+            for d in display:
+                found = d.lookup(lw)
+                if found:
+                    gloss = self._plain_zh(found[0].definition)
+                    if not HAS_CJK.search(gloss):   # 缩写等无中文词条：解析交叉引用
+                        alt = self._resolve_shortform(word, found[0].definition, display)
+                        if alt:
+                            return lw, alt
+                    return lw, gloss
         if " " in word:     # 多词：直查未命中时走词组匹配（feel like -> feel like sth）
             for d in display:
                 ents = self._phrase_entries(d, word)
@@ -1025,6 +1041,14 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
                 alt_candidates.extend(d._mgr.analyze(word))
             if not alt_candidates:
                 alt_candidates = word_forms(word)[1:]  # 无词缀库时退回盲拆
+                # 盲拆落空时再试可选 simplemma 词形还原（缺库则等价现状）
+                try:
+                    from minidict import lemma
+                    extra = lemma.lemmatize(word)
+                except Exception:
+                    extra = None
+                if extra and normalize(extra) not in {normalize(c) for c in alt_candidates}:
+                    alt_candidates.append(extra)
             for alt in alt_candidates:
                 for d in display + affix_dicts:
                     found = d.lookup(alt)

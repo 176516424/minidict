@@ -81,6 +81,13 @@ Hunspell 词形还原数据可另外从
   多词库结果按库分节，空态与未找到有明确提示
 - 查词历史（`history.json`）可在底部窗口回查/清空
 
+### 可选加速（simplemma / RapidFuzz / symspellpy）
+
+三个第三方库都是可选增强：simplemma 在无 Hunspell 词缀库时兜底词形还原，RapidFuzz 加速模糊
+建议，symspellpy 补拼写建议与 OCR 粘连串分词。它们从 `vendor/wheels/` 的 wheel 按需解压到
+运行缓存后加载，不 `pip install`、不进 `site-packages`、wheel 不进 git；任何一库缺失时自动
+退回内置零依赖路径（盲拆 / difflib / 空建议），行为与现在完全一致。
+
 ### 词库管理
 
 支持 CSV / TSV / JSON / TXT / StarDict（`.ifo/.idx/.dict[.dz]`）/ MDX（v1/v2，

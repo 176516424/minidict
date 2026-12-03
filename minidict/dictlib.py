@@ -91,6 +91,27 @@ def word_forms(word: str) -> list[str]:
     return out
 
 
+def _suggest_more(word: str, base: list[str], limit: int) -> list[str]:
+    """fuzzy 结果不足时用可选 symspellpy 补足（去重、base 在前、不超 limit）。"""
+    if len(base) >= limit:
+        return base
+    try:
+        from minidict import lemma
+        extra = lemma.spell_suggest(word, limit)
+    except Exception:
+        return base
+    out = list(base)
+    seen = {normalize(w) for w in out}
+    for w in extra:
+        key = normalize(w)
+        if key and key not in seen:
+            seen.add(key)
+            out.append(w)
+            if len(out) >= limit:
+                break
+    return out
+
+
 def file_hash(path: str) -> str:
     """文件 SHA-256（借鉴欧路 DicInfo::calculateHashFromFile：按内容识别词库）。"""
     h = hashlib.sha256()
@@ -175,8 +196,9 @@ class SimpleDict(DictBase):
             return []
         # RapidFuzz 优先（token_set_ratio 对多词查询按词集合计分，
         # 'please on hold' 不会再近出 'leasehold'）；未装则回退 difflib
-        return fuzzy.best_matches(normalize(word), self._keys, limit=limit,
+        base = fuzzy.best_matches(normalize(word), self._keys, limit=limit,
                                   tokenwise=" " in word)
+        return _suggest_more(word, base, limit)
 
     def __len__(self) -> int:
         return sum(len(v) for v in self._data.values())
@@ -413,8 +435,9 @@ class StarDict(DictBase):
             return []
         # RapidFuzz 优先（token_set_ratio 对多词查询按词集合计分，
         # 'please on hold' 不会再近出 'leasehold'）；未装则回退 difflib
-        return fuzzy.best_matches(normalize(word), self._keys, limit=limit,
+        base = fuzzy.best_matches(normalize(word), self._keys, limit=limit,
                                   tokenwise=" " in word)
+        return _suggest_more(word, base, limit)
 
     def close(self) -> None:
         """关闭 .dict[.dz] 数据句柄；幂等，重复调用安全。"""
@@ -664,8 +687,9 @@ class MdxDict(DictBase):
             return []
         # RapidFuzz 优先（token_set_ratio 对多词查询按词集合计分，
         # 'please on hold' 不会再近出 'leasehold'）；未装则回退 difflib
-        return fuzzy.best_matches(normalize(word), self._keys, limit=limit,
+        base = fuzzy.best_matches(normalize(word), self._keys, limit=limit,
                                   tokenwise=" " in word)
+        return _suggest_more(word, base, limit)
 
     def _zh_fallback(self) -> list[tuple[str, str]]:
         """降级缓存：前 5000 词条文本只解码一次，之后每次查询做子串扫描。
