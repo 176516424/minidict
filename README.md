@@ -8,6 +8,10 @@
 
 ## 运行
 
+Windows：双击 `minidict.cmd`（优先用 `pythonw` 启动，不弹黑窗；找不到 `pythonw` 时回退 `python`）。
+
+命令行方式：
+
 ```bash
 python3 minidict.py          # 需要图形环境；无显示器时先起 Xvfb 并设 DISPLAY
 ```
