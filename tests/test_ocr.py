@@ -69,7 +69,7 @@ check("grab_screen 全屏", full.size[0] > 0 and full.size[1] > 0, True)
 root = tk.Tk()
 root.withdraw()
 app = md.MiniDictApp(root)
-app.dicts = [md.load_csv("builtin.csv", name="内置"),
+app.dicts = [md.load_csv("assets/builtin.csv", name="内置"),
              HunspellDict(os.path.join("tests", "fixtures", "en_US.dic"), name="en_US 词缀")]
 app._metas = [{"enabled": True}, {"enabled": True}]
 root.update_idletasks()

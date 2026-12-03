@@ -19,11 +19,12 @@ from dictlib import (
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BUILTIN = os.path.join(HERE, "builtin.csv")
+ASSETS = os.path.join(HERE, "assets")          # 随程序分发的数据文件
+BUILTIN = os.path.join(ASSETS, "builtin.csv")
 CONFIG = os.path.join(HERE, "dicts.json")
 MYWORDS = os.path.join(HERE, "mywords.json")
 HISTORY = os.path.join(HERE, "history.json")
-SEED = os.path.join(HERE, "我的生词表.csv")
+SEED = os.path.join(ASSETS, "我的生词表.csv")
 
 # 离线发音：Windows SAPI TTS（优先选英文语音；零第三方依赖）
 PS_EXE = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"

@@ -1,6 +1,11 @@
 # Python 缓存
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
 
 # 运行时生成（导入词库路径记录，含本机路径）
 dicts.json

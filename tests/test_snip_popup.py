@@ -35,7 +35,7 @@ from affix import HunspellDict
 root = tk.Tk()
 root.withdraw()
 app = md.MiniDictApp(root)
-app.dicts = [md.load_csv("builtin.csv"), HunspellDict("tests/fixtures/en_US.dic")]
+app.dicts = [md.load_csv("assets/builtin.csv"), HunspellDict("tests/fixtures/en_US.dic")]
 app._metas = [{"enabled": True}, {"enabled": True}]
 root.update()
 

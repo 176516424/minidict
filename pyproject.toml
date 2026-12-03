@@ -1,0 +1,12 @@
+# MiniDict 工具链配置。
+# 应用以源码形态分发：clone 后用 minidict.cmd（Windows）双击启动，
+# 不是 PyPI 包——不做 pip install（模块需与 vendor/ 邻接，ocr.py 以
+# 自身位置定位 vendor/wheels；数据文件经 assets/ 随仓库分发）。
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+# E501 行超长交给 formatter 处理；GUI 代码里 tk 调用链较长
+ignore = ["E501"]
