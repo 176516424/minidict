@@ -8,10 +8,13 @@ another/do 等词只是例句翻译里含「没有」，不应排在 without/lac
 """
 import os
 import sys
+import tempfile
+from contextlib import contextmanager
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from minidict.dictlib import SimpleDict, Entry, MdxDict  # noqa: E402
+from minidict import dictlib  # noqa: E402
+from minidict.dictlib import SimpleDict, Entry, MdxDict, file_hash  # noqa: E402
 
 PASS = 0
 FAIL = 0
@@ -68,6 +71,104 @@ class _MdxStub:
 check("相邻重复偏移取下一个更大偏移", MdxDict._end_for(_MdxStub([100, 100, 200]), 100), 200)
 check("唯一偏移取下一个偏移", MdxDict._end_for(_MdxStub([100, 200]), 100), 200)
 check("最后一条记录返回记录区末尾", MdxDict._end_for(_MdxStub([100]), 100), 1000)
+
+print("== MDX 中文反查全量索引 + 磁盘缓存 ==")
+TAIL_TEXT = "tail entry 独特尾词 命中"
+N_ENTRIES = 6000
+TAIL_WORD = "ztail"
+
+
+def _fake_mdx(path):
+    """不依赖真实 MDX：注入 _keys/_index/_read_record/_end_for/_path 的假对象。"""
+    d = object.__new__(MdxDict)
+    d._path = path
+    d._keys = ["w%05d" % i for i in range(N_ENTRIES)] + [TAIL_WORD]
+    d._index = {}
+    d._start_word = {}
+    for i, k in enumerate(d._keys):
+        d._index[k] = [i]
+        d._start_word[i] = k
+
+    def read_record(start, end):
+        return TAIL_TEXT if start == N_ENTRIES else "word %d definition" % start
+
+    d._read_record = read_record
+    d._end_for = lambda start: start + 1
+    return d
+
+
+@contextmanager
+def _cache_dir(tmp):
+    old = dictlib._zh_cache_dir
+    dictlib._zh_cache_dir = lambda: os.path.join(tmp, "zhidx")
+    try:
+        yield
+    finally:
+        dictlib._zh_cache_dir = old
+
+
+def _make_path(tmp):
+    path = os.path.join(tmp, "fake.mdx")
+    with open(path, "wb") as f:
+        f.write(b"fake mdx bytes for stable sha256")
+    return path
+
+
+def test_full_coverage():
+    with tempfile.TemporaryDirectory() as tmp:
+        with _cache_dir(tmp):
+            d = _fake_mdx(_make_path(tmp))
+            # 尾部词条不在前 5000 的降级缓存里
+            check("降级缓存不含尾部词条", [w for w, _ in d._zh_fallback()], [])
+            d.warm_zh()
+            check("全量索引命中尾部词条的中文",
+                  [w for w, _ in d.search_zh("独特尾词")], [TAIL_WORD])
+
+
+def test_cache_hit():
+    with tempfile.TemporaryDirectory() as tmp:
+        with _cache_dir(tmp):
+            path = _make_path(tmp)
+            d1 = _fake_mdx(path)
+            calls1 = []
+            orig1 = d1._read_record
+            d1._read_record = lambda s, e: (calls1.append(s), orig1(s, e))[1]
+            d1.warm_zh()
+            r1 = [w for w, _ in d1.search_zh("独特尾词")]
+            check("首次构建解码全部词条", len(calls1), N_ENTRIES + 1)
+
+            d2 = _fake_mdx(path)
+            calls2 = []
+            orig2 = d2._read_record
+            d2._read_record = lambda s, e: (calls2.append(s), orig2(s, e))[1]
+            d2.warm_zh()
+            r2 = [w for w, _ in d2.search_zh("独特尾词")]
+            check("缓存命中不再解码", len(calls2), 0)
+            check("缓存命中结果一致", r2, r1)
+
+
+def test_corrupt_cache():
+    with tempfile.TemporaryDirectory() as tmp:
+        with _cache_dir(tmp):
+            path = _make_path(tmp)
+            _fake_mdx(path).warm_zh()  # 先生成缓存
+            cache_file = os.path.join(tmp, "zhidx", file_hash(path)[:16] + ".json")
+            with open(cache_file, "w", encoding="utf-8") as f:
+                f.write("{ not valid json ")
+            d = _fake_mdx(path)
+            try:
+                d.warm_zh()
+                ok = True
+            except Exception:
+                ok = False
+            check("损坏缓存不抛异常", ok, True)
+            check("损坏缓存仍可查询",
+                  [w for w, _ in d.search_zh("独特尾词")], [TAIL_WORD])
+
+
+test_full_coverage()
+test_cache_hit()
+test_corrupt_cache()
 
 print(f"\n结果：{PASS} 通过, {FAIL} 失败")
 sys.exit(1 if FAIL else 0)

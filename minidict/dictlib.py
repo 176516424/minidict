@@ -21,6 +21,7 @@ import json
 import os
 import re
 import struct
+import threading
 import time
 import unicodedata
 import zlib
@@ -37,6 +38,11 @@ class Entry:
 # 中文片段（用于中文反查英文）：连续汉字（允许间隔号），最长 16 字
 CJK_RUN = re.compile(r"[\u4e00-\u9fff][\u4e00-\u9fff·]{0,15}")
 HAS_CJK = re.compile(r"[\u4e00-\u9fff]")
+
+# 中文反查全量索引的磁盘缓存目录：项目根/logs/zhidx（logs/ 已被 .gitignore 忽略）
+def _zh_cache_dir() -> str:
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(root, "logs", "zhidx")
 
 
 # ---------- 查询归一化（借鉴欧路 StrOpt::normalize / removeAccentForIdx） ----------
@@ -661,26 +667,91 @@ class MdxDict(DictBase):
         return fuzzy.best_matches(normalize(word), self._keys, limit=limit,
                                   tokenwise=" " in word)
 
+    def _zh_fallback(self) -> list[tuple[str, str]]:
+        """降级缓存：前 5000 词条文本只解码一次，之后每次查询做子串扫描。
+        全量索引就绪前（或构建失败时）用这份缓存，避免阻塞 UI 线程。"""
+        cache = []
+        for k in self._keys[:5000]:
+            for start in self._index.get(k, []):
+                try:
+                    text = self._read_record(start, self._end_for(start))
+                except Exception:
+                    continue
+                if HAS_CJK.search(text):
+                    cache.append((self._word_of(start), text))
+        return cache
+
     def _zh_texts(self) -> list[tuple[str, str]]:
-        """中文反查用的一次性解码缓存：前 5000 词条文本只解码一次，
-        之后每次查询做 C 级子串扫描。原先每次查询都重新解压 5000 个
-        记录块，Oxford8 实测稳定 ~240ms，是中文查询卡顿的主因。"""
+        """中文反查文本缓存：先触发后台全量构建（非阻塞），构建完成前返回
+        前 5000 词条的降级缓存；构建完成后 _zh_text_cache 整体替换为全量。"""
+        self._zh_ensure_full()
         cache = getattr(self, "_zh_text_cache", None)
         if cache is None:
-            cache = []
-            for k in self._keys[:5000]:
+            cache = self._zh_fallback()
+            self._zh_text_cache = cache       # 整体赋值，线程安全
+        return cache
+
+    def _zh_ensure_full(self) -> None:
+        """非阻塞排程：全量索引未就绪且未排程时，起后台线程构建。"""
+        if getattr(self, "_zh_full_ready", False) or getattr(self, "_zh_build_started", False):
+            return
+        self._zh_build_started = True          # GIL 下原子，避免重复排程
+        threading.Thread(target=self._zh_build_full, daemon=True).start()
+
+    def _zh_build_full(self) -> None:
+        """磁盘缓存命中则直接加载；否则遍历全部去重词条构建全量索引并落盘。
+        任何失败都保留当前（前 5000）缓存，功能不退化。"""
+        key = None
+        cache_path = None
+        try:
+            key = file_hash(self._path)[:16]
+            cache_path = os.path.join(_zh_cache_dir(), key + ".json")
+        except Exception:
+            pass
+        # 1) 缓存命中：直接加载（文件缺失/损坏/JSON 解析失败静默回退重建）
+        if cache_path:
+            try:
+                with open(cache_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if (isinstance(data, dict) and data.get("version") == 1
+                        and data.get("key") == key and isinstance(data.get("items"), list)):
+                    items = [(x[0], x[1]) for x in data["items"]
+                             if isinstance(x, list) and len(x) == 2]
+                    self._zh_text_cache = items     # 整体赋值，线程安全
+                    self._zh_full_ready = True
+                    return
+            except Exception:
+                pass
+        # 2) 全量构建：遍历全部 _keys（去重词条），筛含 CJK 的
+        try:
+            items: list[tuple[str, str]] = []
+            seen: set[str] = set()
+            for k in self._keys:
+                if k in seen:
+                    continue
+                seen.add(k)
                 for start in self._index.get(k, []):
                     try:
                         text = self._read_record(start, self._end_for(start))
                     except Exception:
                         continue
                     if HAS_CJK.search(text):
-                        cache.append((self._word_of(start), text))
-            self._zh_text_cache = cache       # 整体赋值，线程安全
-        return cache
+                        items.append((self._word_of(start), text))
+        except Exception:
+            return                              # 保持前 5000 缓存，不退化
+        self._zh_text_cache = items             # 整体赋值，线程安全
+        self._zh_full_ready = True
+        # 3) 落盘（原子写：.tmp + os.replace）
+        if cache_path and key:
+            try:
+                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                _atomic_save_json(cache_path,
+                                  {"version": 1, "key": key, "items": items}, 1)
+            except Exception:
+                pass                            # 写缓存失败不影响查询
 
     def search_zh(self, query: str, limit: int = 50) -> list[tuple[str, str]]:
-        # MDX 词库通常较大，中文反查按需扫描前 5000 词条（解码缓存一次）
+        # MDX 词库通常较大：索引就绪后扫描全量词条，否则用前 5000 词条降级
         q = query.strip()
         if not q or not HAS_CJK.search(q):
             return []
@@ -695,7 +766,16 @@ class MdxDict(DictBase):
         return out
 
     def warm_zh(self) -> None:
-        self._zh_texts()
+        """预热中文反查全量索引（同步完成缓存加载或全量解码）。
+
+        app.py 的 _warm_zh 已在后台线程调用本方法；从 UI 线程直接调用会阻塞
+        数秒（首次全量解码），请勿在 UI 线程直接调用。UI 线程的查询走
+        _zh_texts()：它只触发后台构建并立即返回前 5000 词条的降级缓存。
+        """
+        if getattr(self, "_zh_full_ready", False):
+            return
+        self._zh_build_started = True
+        self._zh_build_full()
 
     def _word_of(self, start: int) -> str:
         return self._start_word.get(start, "")
