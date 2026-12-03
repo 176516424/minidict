@@ -224,7 +224,7 @@ class MiniDictApp:
 
     # ---------- 发音（离线 TTS） ----------
     def _speak(self):
-        word = (self.current_word or self.var.get()).strip()
+        word = (self.current_word or "").strip()   # 只读当前词；无当前词不读输入框残留
         if not word:
             return
         threading.Thread(target=self._speak_worker, args=(word,), daemon=True).start()
@@ -269,10 +269,28 @@ class MiniDictApp:
         self._refresh_status()
 
     def _update_star(self):
+        star_btn = getattr(self, "star_btn", None)
+        if star_btn is None or not star_btn.winfo_exists():
+            return                                  # 空态/未找到：词头动作不存在
         if self.current_word and self.current_word in self.mywords:
-            self.star_btn.configure(text="★ 已在我的单词", style="Starred.TButton")
+            star_btn.configure(text="★ 已在我的单词", style="Starred.TButton")
         else:
-            self.star_btn.configure(text="☆ 加入我的单词", style="TButton")
+            star_btn.configure(text="☆ 加入我的单词", style="TButton")
+
+    def _render_head_actions(self):
+        """结果词头动作（发音/收藏，拍板第 4 条）：嵌入查询词行尾。
+        无当前词（空态/未找到/反查）不出现——按钮自然不可点，
+        发音也不会再读输入框里的残留文本。"""
+        if not self.current_word:
+            return
+        bar = ttk.Frame(self.text)
+        ttk.Button(bar, text="🔊 发音", width=7, command=self._speak).pack(side="left")
+        self.star_btn = ttk.Button(bar, text="☆ 加入我的单词", width=15,
+                                   command=self._toggle_star)
+        self.star_btn.pack(side="left", padx=(6, 0))
+        self._update_star()
+        self.text.insert("end", "  ", "def")
+        self.text.window_create("end", window=bar)
 
     def _open_mywords(self):
         """我的单词管理窗口。"""
@@ -282,27 +300,39 @@ class MiniDictApp:
         win.transient(self.root)
         win.grab_set()
 
-        ttk.Label(win, text=f"共 {len(self.mywords)} 个单词", padding=(12, 10, 12, 4)).pack(anchor="w")
+        count_label = ttk.Label(win, text=f"共 {len(self.mywords)} 个单词",
+                                padding=(12, 10, 12, 4))
+        count_label.pack(anchor="w")
+        body = ttk.Frame(win, padding=(12, 0, 12, 0))
+        body.pack(fill="both", expand=True)
 
-        frame = ttk.Frame(win, padding=(12, 0, 12, 0))
-        frame.pack(fill="both", expand=True)
-        words = list(self.mywords.all())
-        if not words:
-            # 空态：还没有收藏
-            ttk.Label(frame, text="还没有收藏的单词\n\n查到词后点「☆ 加入我的单词」收藏",
-                      foreground="#888888", padding=12, justify="center"
-                      ).pack(fill="both", expand=True)
-        else:
-            lb = tk.Listbox(frame, font=("Segoe UI", 13), activestyle="dotbox")
+        def rebuild():
+            """按当前收藏重建列表区：删到空自动切空态文案。"""
+            for c in body.winfo_children():
+                c.destroy()
+            count_label.configure(text=f"共 {len(self.mywords)} 个单词")
+            words = list(self.mywords.all())
+            if not words:
+                ttk.Label(body, text="还没有收藏的单词\n\n查到词后点「☆ 加入我的单词」收藏",
+                          foreground="#888888", padding=12, justify="center"
+                          ).pack(fill="both", expand=True)
+                return
+            lb = tk.Listbox(body, font=("Segoe UI", 13), activestyle="dotbox")
             lb.pack(fill="both", expand=True, side="left")
-            sb = ttk.Scrollbar(frame, command=lb.yview)
+            sb = ttk.Scrollbar(body, command=lb.yview)
             sb.pack(fill="y", side="right")
             lb.configure(yscrollcommand=sb.set)
             for w in words:
                 lb.insert("end", w)
+            lb.bind("<Double-Button-1>", lambda e: lookup_sel())
+
+        def _current_lb():
+            kids = body.winfo_children()
+            return kids[0] if kids and isinstance(kids[0], tk.Listbox) else None
 
         def lookup_sel():
-            if not words:
+            lb = _current_lb()
+            if lb is None:                   # 空态：没有列表可点
                 return
             sel = lb.curselection()
             if sel:
@@ -311,34 +341,43 @@ class MiniDictApp:
                 win.destroy()
 
         def remove_sel():
-            if not words:
+            lb = _current_lb()
+            if lb is None:
                 return
             sel = lb.curselection()
             if not sel:
                 return
             w = lb.get(sel[0])
             self.mywords.remove(w)
-            lb.delete(sel[0])
-            ttk.Label(win, text=f"共 {len(self.mywords)} 个单词").pack_forget()
             if self.current_word == w:
                 self._update_star()
             self._refresh_status()
+            rebuild()
 
+        rebuild()
         btns = ttk.Frame(win, padding=(12, 8, 12, 12))
         btns.pack(fill="x")
         ttk.Button(btns, text="查这个词", command=lookup_sel).pack(side="left")
         ttk.Button(btns, text="删除", command=remove_sel).pack(side="left", padx=8)
         ttk.Button(btns, text="关闭", command=win.destroy).pack(side="right")
-        if words:
-            lb.bind("<Double-Button-1>", lambda e: lookup_sel())
+        return win
 
     # ---------- UI ----------
     def _build_ui(self):
         root = self.root
 
-        # 样式：已收藏状态的按钮
+        # 样式：已收藏状态的按钮 + 窗体底色（窗口/中框 #f3f3f3，与白底结果区分层级）
         style = ttk.Style()
         style.configure("Starred.TButton", foreground="#c01c28")
+        try:
+            for cls in ("TFrame", "TLabel"):
+                style.configure(cls, background="#f3f3f3")
+            # 快捷键窗的组合键显示框：白底描边（替代旧 tk groove 控件）
+            style.configure("Hk.TLabel", background="#ffffff",
+                            foreground="#333333", borderwidth=1, relief="solid")
+            root.configure(background="#f3f3f3")
+        except tk.TclError:
+            pass
 
         # 先固定底部栏，再让中间区域占满剩余空间（避免 expand 把底栏挤出窗口）
         bottom = ttk.Frame(root, padding=(14, 6, 14, 12))
@@ -348,8 +387,13 @@ class MiniDictApp:
         top = ttk.Frame(root, padding=(14, 12, 14, 6))
         top.pack(fill="x", side="top")
         self.var = tk.StringVar()
-        self.entry = ttk.Entry(top, textvariable=self.var, font=("Segoe UI", 18))
-        self.entry.pack(fill="x", ipady=6)
+        # 查词紧贴输入框（拍板第 4 条）：同一行，输入框占满、按钮右贴
+        entryrow = ttk.Frame(top)
+        entryrow.pack(fill="x")
+        self.entry = ttk.Entry(entryrow, textvariable=self.var, font=("Segoe UI", 18))
+        self.entry.pack(fill="x", expand=True, ipady=6, side="left")
+        search_btn = ttk.Button(entryrow, text="查词", command=self._do_search, width=8)
+        search_btn.pack(side="left", padx=(8, 0))
         # 输入联想（借鉴欧路 DicLibs::addNormalizedSuggestionList）
         self.tip_win = None
         self.tip_list = None
@@ -360,20 +404,12 @@ class MiniDictApp:
         self.entry.bind("<Down>", lambda e: (self._tip_move(1), "break")[1])
         self.entry.bind("<Escape>", lambda e: self._hide_tips())
         self.entry.bind("<FocusOut>", lambda e: self.root.after(180, self._hide_tips))
-        btnrow = ttk.Frame(top)
-        btnrow.pack(anchor="e", pady=(6, 0))
-        speak_btn = ttk.Button(btnrow, text="🔊 发音", command=self._speak)
-        speak_btn.pack(side="left")
-        self.star_btn = ttk.Button(btnrow, text="☆ 加入我的单词", command=self._toggle_star)
-        self.star_btn.pack(side="left", padx=(8, 0))
-        search_btn = ttk.Button(btnrow, text="查词", command=self._do_search)
-        search_btn.pack(side="left", padx=8)
-        snap_btn = ttk.Button(btnrow, text="📷 截图取词", command=self._snip_capture)
+        # 工具区：截图取词（发音/收藏已移到结果词头，见 _render_head_actions）
+        toolrow = ttk.Frame(top)
+        toolrow.pack(fill="x", pady=(6, 0))
+        snap_btn = ttk.Button(toolrow, text="📷 截图取词", command=self._snip_capture)
         snap_btn.pack(side="left")
-        # Tab 序：输入框 → 查词 → 截图取词 →（有当前词时）收藏 → 发音 →
-        # 结果区 → 底栏（Tk 焦点顺序跟随窗口堆栈，顶者先获焦）
-        for w in (speak_btn, self.star_btn, snap_btn, search_btn, self.entry):
-            w.lift()
+        # Tab 序：输入框 → 查词 → 截图取词 → 结果区（含词头动作）→ 底栏
 
         # 中部：结果
         mid = ttk.Frame(root, padding=(14, 6, 14, 6))
@@ -420,13 +456,18 @@ class MiniDictApp:
         self.text.tag_config("welcome_tip", font=("Segoe UI", 14), foreground="#555555")
         self.text.configure(spacing1=2, spacing3=8)
 
-        # 底部栏的状态与按钮（bottom 已在顶部创建并固定到底部）
+        # 底部栏三段并存（拍板：状态栏互不覆盖）：
+        # status=词库/词条/生词统计；msg=截图识别等瞬时消息；hint=全局热键提示
         self.status = ttk.Label(bottom, text="", foreground="#555555")
         self.status.pack(side="left")
+        self.msg = ttk.Label(bottom, text="", foreground="#555555")
+        self.msg.pack(side="left", padx=(14, 0))
         ttk.Button(bottom, text="历史", command=self._open_history).pack(side="right")
         ttk.Button(bottom, text="快捷键", command=self._open_hotkey_cfg).pack(side="right", padx=8)
         ttk.Button(bottom, text="我的单词", command=self._open_mywords).pack(side="right")
         ttk.Button(bottom, text="词库管理", command=self._open_dictmgr).pack(side="right", padx=8)
+        self.hint = ttk.Label(bottom, text="", foreground="#1a5fb4")
+        self.hint.pack(side="right", padx=(0, 12))
         self._refresh_status()
         self._show_welcome()
 
@@ -507,28 +548,31 @@ class MiniDictApp:
         win.title("快捷键设置")
         win.resizable(False, False)
         win.transient(self.root)
-        tk.Label(win, text="点「修改」后直接按下新组合键\n（需含 Ctrl/Alt/Win 修饰键，或为 F1-F24）",
-                 fg="#666666", justify="left").pack(anchor="w", padx=14, pady=(12, 4))
+        # 与另外三个副窗统一用 ttk 控件
+        ttk.Label(win, text="点「修改」后直接按下新组合键\n（需含 Ctrl/Alt/Win 修饰键，或为 F1-F24）",
+                  foreground="#666666", justify="left", padding=(0, 8)
+                  ).pack(anchor="w", padx=14, pady=(12, 4))
         rows: dict[str, tuple] = {}
         for action in hkmod.ACTION_NAMES:
-            f = tk.Frame(win)
+            f = ttk.Frame(win)
             f.pack(fill="x", padx=14, pady=4)
-            tk.Label(f, text=hkmod.ACTION_NAMES[action], width=9,
-                     anchor="w").pack(side="left")
-            lbl = tk.Label(f, text=self._hk_config.get(action, "—"), width=14,
-                           relief="groove", anchor="center")
-            lbl.pack(side="left", padx=(8, 0))
-            btn = tk.Button(f, text="修改", width=6, cursor="hand2",
-                            command=lambda a=action, l=lbl: self._capture_hotkey(a, l, win))
+            ttk.Label(f, text=hkmod.ACTION_NAMES[action], width=11,
+                      anchor="w").pack(side="left")
+            lbl = ttk.Label(f, text=self._hk_config.get(action, "—"), width=15,
+                            anchor="center", style="Hk.TLabel")
+            lbl.pack(side="left", padx=(8, 0), ipady=2)
+            btn = ttk.Button(f, text="修改", width=6, cursor="hand2",
+                             command=lambda a=action, l=lbl: self._capture_hotkey(a, l, win))
             btn.pack(side="left", padx=8)
             rows[action] = (lbl, btn)
-        btns = tk.Frame(win)
+        btns = ttk.Frame(win)
         btns.pack(fill="x", padx=14, pady=(10, 12))
-        tk.Button(btns, text="恢复默认", relief="flat", cursor="hand2",
-                  command=lambda: self._reset_hotkeys(rows, win)).pack(side="left")
-        tk.Button(btns, text="关闭", relief="flat", cursor="hand2",
-                  command=win.destroy).pack(side="right")
+        ttk.Button(btns, text="恢复默认", cursor="hand2",
+                   command=lambda: self._reset_hotkeys(rows, win)).pack(side="left")
+        ttk.Button(btns, text="关闭", cursor="hand2",
+                   command=win.destroy).pack(side="right")
         win.grab_set()
+        return win
 
     def _reset_hotkeys(self, rows, win):
         from minidict import hotkeys as hkmod
@@ -536,14 +580,14 @@ class MiniDictApp:
         self._save_hk_config()
         self._apply_hotkeys()
         for action, (lbl, _btn) in rows.items():
-            lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+            lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
         self._update_hotkey_hint()
         _ = win
 
     def _capture_hotkey(self, action: str, lbl, win):
         """进入按键捕获模式：下一次按键即为新热键（Esc 取消）。"""
         self._hk_editing = action
-        lbl.config(text="按下新组合键…", fg="#b14500")
+        lbl.configure(text="按下新组合键…", foreground="#b14500")
 
         def on_key(e):
             if self._hk_editing != action:
@@ -551,7 +595,7 @@ class MiniDictApp:
             win.unbind("<KeyPress>")
             self._hk_editing = None
             if e.keysym == "Escape":
-                lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+                lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
                 return "break"
             # 从事件还原组合键：state 位 Windows Tk 掩码 Shift=0x1 Control=0x4，
             # Alt 在 Windows 上是 0x20000（X11 Mod1 为 0x8，一并兼容）
@@ -565,7 +609,7 @@ class MiniDictApp:
             key = e.keysym
             if key in ("Control_L", "Control_R", "Alt_L", "Alt_R",
                        "Shift_L", "Shift_R", "Meta_L", "Meta_R"):
-                lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+                lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
                 return "break"
             spec = "+".join(mods + [key])
             from minidict import hotkeys as hkmod
@@ -573,7 +617,7 @@ class MiniDictApp:
                 hkmod.parse_combo(spec)
             except hkmod.HotkeyError as ex:
                 messagebox.showwarning("无效热键", str(ex), parent=win)
-                lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+                lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
                 return "break"
             # 两个动作不能共用同一组合键
             other = [a for a, s in self._hk_config.items() if s == spec and a != action]
@@ -581,7 +625,7 @@ class MiniDictApp:
                 messagebox.showwarning("热键冲突",
                                        f"{spec} 已被「{hkmod.ACTION_NAMES[other[0]]}」使用",
                                        parent=win)
-                lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+                lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
                 return "break"
             self._apply_new_hotkey(action, spec, lbl, old=self._hk_config.get(action), win=win)
             return "break"
@@ -605,18 +649,18 @@ class MiniDictApp:
                 self._hk_config[action] = old
             self._save_hk_config()
             self._apply_hotkeys()
-        lbl.config(text=self._hk_config.get(action, "—"), fg="#333333")
+        lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
         self._update_hotkey_hint()
 
     def _update_hotkey_hint(self):
-        """按当前配置刷新状态栏热键提示。"""
+        """按当前配置刷新状态栏热键提示（写 hint 槽，不覆盖词库统计）。"""
         from minidict import hotkeys as hkmod
         if self.hotkeys is not None and self.hotkeys.available:
-            self.status.config(
+            self.hint.config(
                 text=hkmod.status_hint(hkmod.build_bindings(self._hk_config)) + "　",
                 foreground="#1a5fb4")
         else:
-            self.status.config(
+            self.hint.config(
                 text=hkmod.status_hint(hkmod.build_bindings(self._hk_config)) + "　",
                 foreground="#555555")
 
@@ -729,6 +773,7 @@ class MiniDictApp:
 
         ttk.Button(btns, text="导入词库…", command=do_import).pack(side="left")
         ttk.Button(btns, text="关闭", command=win.destroy).pack(side="right")
+        return win
 
     def _open_history(self):
         """查词历史窗口：双击或「查这个词」回到主窗口查词。"""
@@ -741,47 +786,56 @@ class MiniDictApp:
         count_label = ttk.Label(win, text=f"最近 {len(self.history)} 条（最多保留 1000 条）", padding=(12, 10, 12, 4))
         count_label.pack(anchor="w")
 
-        frame = ttk.Frame(win, padding=(12, 0, 12, 0))
-        frame.pack(fill="both", expand=True)
-        items = self.history.recent(200)
-        lb = None
-        if not items:
-            # 空态：还没有历史
-            ttk.Label(frame, text="暂无查词历史", foreground="#888888",
-                      padding=12, justify="center").pack(fill="both", expand=True)
-        else:
-            lb = tk.Listbox(frame, font=("Segoe UI", 12), activestyle="dotbox")
+        body = ttk.Frame(win, padding=(12, 0, 12, 0))
+        body.pack(fill="both", expand=True)
+
+        def rebuild():
+            """按当前历史重建列表区：清空后自动切空态文案。"""
+            for c in body.winfo_children():
+                c.destroy()
+            count_label.configure(text=f"最近 {len(self.history)} 条（最多保留 1000 条）")
+            items = self.history.recent(200)
+            if not items:
+                ttk.Label(body, text="暂无查词历史", foreground="#888888",
+                          padding=12, justify="center").pack(fill="both", expand=True)
+                return
+            lb = tk.Listbox(body, font=("Segoe UI", 12), activestyle="dotbox")
             lb.pack(fill="both", expand=True, side="left")
-            sb = ttk.Scrollbar(frame, command=lb.yview)
+            sb = ttk.Scrollbar(body, command=lb.yview)
             sb.pack(fill="y", side="right")
             lb.configure(yscrollcommand=sb.set)
             for it in items:
                 lb.insert("end", f"{it['word']}   ({it['time']})")
+            lb.bind("<Double-Button-1>", lambda e: lookup_sel())
+
+        def _current_lb():
+            kids = body.winfo_children()
+            return kids[0] if kids and isinstance(kids[0], tk.Listbox) else None
 
         def lookup_sel():
-            if lb is None:
+            lb = _current_lb()
+            if lb is None:                   # 空态：没有列表可点
                 return
             sel = lb.curselection()
             if sel:
-                self.var.set(items[sel[0]]["word"])
+                self.var.set(lb.get(sel[0]).rsplit("   (", 1)[0])
                 self._do_search()
                 win.destroy()
 
         def clear_all():
-            if not items:
+            if not len(self.history):
                 return
             if messagebox.askyesno("清空历史", "确定清空全部查词历史？"):
                 self.history.clear()
-                lb.delete(0, "end")
-                count_label.configure(text="最近 0 条（最多保留 1000 条）")
+                rebuild()
 
         btns = ttk.Frame(win, padding=(12, 8, 12, 12))
         btns.pack(fill="x")
         ttk.Button(btns, text="查这个词", command=lookup_sel).pack(side="left")
         ttk.Button(btns, text="清空", command=clear_all).pack(side="left", padx=8)
         ttk.Button(btns, text="关闭", command=win.destroy).pack(side="right")
-        if lb is not None:
-            lb.bind("<Double-Button-1>", lambda e: lookup_sel())
+        rebuild()
+        return win
 
     def _show_welcome(self):
         """短空态：两行提示（不写成功能说明书）。"""
@@ -830,11 +884,31 @@ class MiniDictApp:
 
     @classmethod
     def _rejoin_fragment(cls, defi: str) -> str:
-        """MDX 碎片条目（一 token 一行，第 2 行是孤立的 "/"）重组为扁平文本。"""
-        lines = [l.strip() for l in defi.split("\n") if l.strip()]
+        """MDX 碎片条目（一 token 一行，第 2 行是孤立的 "/"）重组为扁平文本。
+        先剥离来源标记行——它占着首行会让 lines[1] != "/"，判定失败
+        词条退回一词一行碎行。"""
+        lines = [l.strip() for l in cls._split_source_marker(defi)[1].split("\n")
+                 if l.strip()]
         if len(lines) < 4 or lines[1] != "/":
-            return defi
+            return "\n".join(lines)
         return " ".join(lines)
+
+    # 条目正文里的来源标记行（(O8C) 等）：现网两份词库均未出现，防御性支持
+    _SOURCE_LINE = re.compile(r"^\(([A-Za-z][A-Za-z0-9]{0,11})\)$")
+
+    @classmethod
+    def _split_source_marker(cls, defi: str) -> tuple[str, str]:
+        """提取首/尾来源标记行（如 (O8C)），返回 (标记名, 剩余正文)。
+        来源已由〔词库名〕节标题表达；正文里再出现只会在重组判定
+        与分层渲染之间打碎条目，必须先收掉。"""
+        lines = [l.strip() for l in defi.split("\n")]
+        src = ""
+        for idx in ([0, len(lines) - 1] if len(lines) > 1 else [0]):
+            if lines[idx] and cls._SOURCE_LINE.match(lines[idx]):
+                src = lines[idx][1:-1]
+                lines.pop(idx)
+                break
+        return src, "\n".join(lines)
 
     @classmethod
     def _is_oxford_entry(cls, defi: str) -> bool:
@@ -851,8 +925,13 @@ class MiniDictApp:
             return cls._TAIL_REPEAT.sub("", line).rstrip()
         return line
 
-    def _insert_entry(self, defi: str):
-        """词条渲染分发：Oxford 扁平条目走分层解析，其余走逐行渲染。"""
+    def _insert_entry(self, defi: str, dname: str = ""):
+        """词条渲染分发：Oxford 扁平条目走分层解析，其余走逐行渲染。
+        来源标记行（(O8C) 等）先剥离：与词库名相同直接吞掉（节标题已表达），
+        不同则渲染为灰色小标签，绝不让它挡住分层路径。"""
+        src, defi = self._split_source_marker(defi)
+        if src and src.casefold() != (dname or "").casefold():
+            self.text.insert("end", f"〔来源 {src}〕\n", "dict")
         if self._is_oxford_entry(defi):
             self._insert_oxford_definition(defi)
         else:
@@ -1004,11 +1083,11 @@ class MiniDictApp:
         self.root.update()
         if not ocrmod.ensure_runtime():
             self._restore_after_snip()
-            self.status.config(
+            self.msg.config(
                 text="OCR 运行库不可用：需 Windows Python 3.11–3.13，或 pip install rapidocr-onnxruntime pillow",
                 foreground="#c01c28")
             return
-        self.status.config(text="拖拽框选要识别的区域，Esc 取消", foreground="#b14500")
+        self.msg.config(text="拖拽框选要识别的区域，Esc 取消", foreground="#b14500")
         # 先拍全屏快照：遮罩显示"冻结的屏幕"而非黑底（对标主流截图工具）
         try:
             self._snip_screen_img = ocrmod.grab_screen(None)
@@ -1078,7 +1157,7 @@ class MiniDictApp:
             self.root.unbind_all("<Escape>")
             bbox = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
             if bbox[2] - bbox[0] < 4 or bbox[3] - bbox[1] < 4:
-                self.status.config(text="", foreground="#555555")
+                self.msg.config(text="", foreground="#555555")
                 return
             img = getattr(self, "_snip_screen_img", None)
             if img is not None and hasattr(img, "crop"):
@@ -1103,7 +1182,7 @@ class MiniDictApp:
             self.root.unbind_all("<Escape>")
             self._snip_screen_img = None
             self._restore_after_snip()
-            self.status.config(text="", foreground="#555555")
+            self.msg.config(text="", foreground="#555555")
         # bind_all：无论焦点在哪（含遮罩外的窗口），Esc 都能取消遮罩
         self.root.bind_all("<Escape>", _cancel, add="+")
         ov.bind("<Escape>", _cancel)
@@ -1134,14 +1213,14 @@ class MiniDictApp:
             text = ocrmod.ocr_text(img)
         except Exception as e:
             self._restore_after_snip()
-            self.status.config(text=f"识别失败：{e}", foreground="#c01c28")
+            self.msg.config(text=f"识别失败：{e}", foreground="#c01c28")
             return
         finally:
             if busy is not None and busy.winfo_exists():
                 busy.destroy()
         if not text:
             self._restore_after_snip()
-            self.status.config(text="未识别出文字", foreground="#c01c28")
+            self.msg.config(text="未识别出文字", foreground="#c01c28")
             return
         # 英文整句（≥3 词）走句子模式：词组优先 + 逐词可点；单词/短语直查首词
         import re as _re
@@ -1150,7 +1229,7 @@ class MiniDictApp:
             query = text
         elif len(tokens) >= 3:
             self._restore_after_snip()
-            self.status.config(text=f"识别到句子：{text[:40]}", foreground="#555555")
+            self.msg.config(text=f"识别到句子：{text[:40]}", foreground="#555555")
             self._show_sentence(text, tokens)
             self._snip_popup(bbox, text, tokens)
             return
@@ -1158,9 +1237,9 @@ class MiniDictApp:
             query = tokens[0] if tokens else ""
         if not query:
             self._restore_after_snip()
-            self.status.config(text=f"识别到：{text[:40]}", foreground="#555555")
+            self.msg.config(text=f"识别到：{text[:40]}", foreground="#555555")
             return
-        self.status.config(text=f"识别到：{text[:40]}", foreground="#555555")
+        self.msg.config(text=f"识别到：{text[:40]}", foreground="#555555")
         self.var.set(query)
         self._do_search()
         self._restore_after_snip()
@@ -1715,19 +1794,18 @@ class MiniDictApp:
         self._update_star()
         if record:
             self.history.add(word)  # 查词历史（仅 Enter / 查词按钮 / 联想选中 / 点击跳词时记录）
+        self.text.insert("end", word, "head")
         if fallback_word:
-            self.text.insert("end", word, "head")
-            self.text.insert("end", f"  → 词形还原：{fallback_word}\n\n", "dict")
-        else:
-            self.text.insert("end", word, "head")
-            self.text.insert("end", f"\n\n", "def")
+            self.text.insert("end", f"  → 词形还原：{fallback_word}", "dict")
+        self._render_head_actions()                 # 发音/收藏嵌在词头行尾
+        self.text.insert("end", "\n\n", "def")
         for idx, (dname, entries) in enumerate(results):
             if idx:
                 # 词库节间分隔：每库一节，不放大后续库的词头
                 self.text.insert("end", "─" * 64 + "\n", "sep")
             self.text.insert("end", f"〔{dname}〕\n", "dict")
             for e in entries:
-                self._insert_entry(e.definition)
+                self._insert_entry(e.definition, dname)
                 self.text.insert("end", "\n")
 
     def _goto_word(self, word: str):
@@ -2218,9 +2296,9 @@ def main():
     from minidict import hotkeys as hkmod
     hint = hkmod.status_hint(hkmod.build_bindings(app._hk_config))
     if app.hotkeys is not None and app.hotkeys.available:
-        app.status.config(text=hint + "　", foreground="#1a5fb4")
+        app.hint.config(text=hint + "　", foreground="#1a5fb4")
     else:
-        app.status.config(text=hint + "　", foreground="#555555")
+        app.hint.config(text=hint + "　", foreground="#555555")
     # 空闲预加载默认方向（en>zh）模型：后台线程付掉首次查句的加载成本；
     # 失败/无模型静默，不影响零依赖核心。只预载一个方向——
     # 两方向都常驻会多一份模型内存（zh>en 仍在首次使用时懒加载）。
