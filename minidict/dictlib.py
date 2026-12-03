@@ -112,6 +112,10 @@ class DictBase:
         """中文反查：query（含中文）-> [(英文词头, 命中的中文片段)]。"""
         return []
 
+    def warm_zh(self) -> None:
+        """预热中文反查加速索引（后台线程空闲时调用；基类无索引，空操作）。"""
+        return None
+
     def __len__(self) -> int:
         return 0
 
@@ -197,16 +201,46 @@ class SimpleDict(DictBase):
                 out.append((w, q))
                 if len(out) >= limit:
                     return out
-        # 2) 片段子串包含
-        for seg in self._zh_keys:
-            if q in seg and seg != q:
-                for w in self._zh[seg]:
-                    if w.lower() not in seen:
-                        seen.add(w.lower())
-                        out.append((w, seg))
-                        if len(out) >= limit:
-                            return out
+        # 2) 片段子串包含：全部片段 join 成一个大字符串后用 str.find
+        #    （C 级速度）+ offsets/bisect 映射回片段；分隔符 '\n' 非 CJK，
+        #    纯中文查询不会跨片段误命中。原先逐片段 Python 级 `q in seg`
+        #    在几万片段时每次查询要几十毫秒。
+        big, offs = self._zh_sub_index()
+        pos = 0
+        while True:
+            p = big.find(q, pos)
+            if p < 0:
+                break
+            pos = p + 1
+            i = bisect.bisect_right(offs, p) - 1
+            seg = self._zh_keys[i]
+            if seg == q:                     # 精确命中已在第 1 步处理
+                continue
+            for w in self._zh[seg]:
+                if w.lower() not in seen:
+                    seen.add(w.lower())
+                    out.append((w, seg))
+                    if len(out) >= limit:
+                        return out
         return out
+
+    def _zh_sub_index(self) -> tuple[str, list[int]]:
+        """子串包含加速索引（懒构建一次）：大字符串 + 各片段起始偏移。"""
+        idx = getattr(self, "_zh_big", None)
+        if idx is None:
+            keys = self._zh_keys
+            big = "\n".join(keys)
+            offs: list[int] = []
+            pos = 0
+            for k in keys:
+                offs.append(pos)
+                pos += len(k) + 1
+            idx = (big, offs)
+            self._zh_big = idx               # 整体赋值（GIL 下原子），线程安全
+        return idx
+
+    def warm_zh(self) -> None:
+        self._zh_sub_index()
 
 
 # ---------- 文本类词库 ----------
@@ -621,24 +655,41 @@ class MdxDict(DictBase):
         return fuzzy.best_matches(normalize(word), self._keys, limit=limit,
                                   tokenwise=" " in word)
 
+    def _zh_texts(self) -> list[tuple[str, str]]:
+        """中文反查用的一次性解码缓存：前 5000 词条文本只解码一次，
+        之后每次查询做 C 级子串扫描。原先每次查询都重新解压 5000 个
+        记录块，Oxford8 实测稳定 ~240ms，是中文查询卡顿的主因。"""
+        cache = getattr(self, "_zh_text_cache", None)
+        if cache is None:
+            cache = []
+            for k in self._keys[:5000]:
+                for start in self._index.get(k, []):
+                    try:
+                        text = self._read_record(start, self._end_for(start))
+                    except Exception:
+                        continue
+                    if HAS_CJK.search(text):
+                        cache.append((self._word_of(start), text))
+            self._zh_text_cache = cache       # 整体赋值，线程安全
+        return cache
+
     def search_zh(self, query: str, limit: int = 50) -> list[tuple[str, str]]:
-        # MDX 词库通常较大，中文反查按需扫描前 5000 词条
+        # MDX 词库通常较大，中文反查按需扫描前 5000 词条（解码缓存一次）
         q = query.strip()
         if not q or not HAS_CJK.search(q):
             return []
         out: list[tuple[str, str]] = []
         seen: set[str] = set()
-        for k in self._keys[:5000]:
-            for start in self._index.get(k, []):
-                text = self._read_record(start, self._end_for(start))
-                if q in text:
-                    orig = self._word_of(start)
-                    if orig and orig.lower() not in seen:
-                        seen.add(orig.lower())
-                        out.append((orig, q))
-                        if len(out) >= limit:
-                            return out
+        for w, text in self._zh_texts():
+            if q in text and w and w.lower() not in seen:
+                seen.add(w.lower())
+                out.append((w, q))
+                if len(out) >= limit:
+                    return out
         return out
+
+    def warm_zh(self) -> None:
+        self._zh_texts()
 
     def _word_of(self, start: int) -> str:
         return self._start_word.get(start, "")

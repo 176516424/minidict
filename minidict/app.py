@@ -2085,6 +2085,17 @@ def main():
         except Exception:
             pass
     threading.Thread(target=_preload_mt, daemon=True).start()
+
+    # 中文反查索引预热：SimpleDict 大字符串 / MdxDict 解码缓存都只构建一次，
+    # 后台先建好，首次中文查询就不再付构建成本（构建全程不碰控件，线程安全）
+    def _warm_zh():
+        time.sleep(2.5)
+        try:
+            for d in app._active_dicts():
+                d.warm_zh()
+        except Exception:
+            pass
+    threading.Thread(target=_warm_zh, daemon=True).start()
     root.mainloop()
 
 
