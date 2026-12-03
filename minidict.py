@@ -44,8 +44,8 @@ class MiniDictApp:
         self.root.minsize(560, 420)
 
         self.dicts: list = []
-        self._load_builtin()
-        self._load_saved()
+        self._metas: list[dict] = []  # [{"path", "enabled"}]，与 self.dicts 一一对应
+        self._load_dicts()
 
         self.mywords = MyWords(MYWORDS)
         self._seed_mywords()
@@ -56,27 +56,45 @@ class MiniDictApp:
         self.entry.focus_set()
 
     # ---------- 词库管理 ----------
-    def _load_builtin(self):
-        if os.path.exists(BUILTIN):
-            self.dicts.append(load_csv(BUILTIN, name="内置词库"))
-
-    def _load_saved(self):
+    def _read_saved_metas(self) -> list[tuple[str, bool]]:
+        """读 dicts.json（兼容旧格式：纯路径字符串；新格式：{path, enabled}）。"""
         if not os.path.exists(CONFIG):
-            return
+            return []
+        out: list[tuple[str, bool]] = []
         try:
             with open(CONFIG, "r", encoding="utf-8") as f:
-                paths = json.load(f)
-            for p in paths:
-                self._import_path(p, silent=True)
+                data = json.load(f)
+            for item in data:
+                if isinstance(item, dict):
+                    path = item.get("path", "")
+                    enabled = item.get("enabled", True)
+                else:
+                    path, enabled = str(item), True
+                if path:
+                    out.append((path, bool(enabled)))
         except Exception:
             pass
+        return out
+
+    def _load_dicts(self):
+        """统一加载：内置词库在前，其次 dicts.json 记录的词库，启停状态持久化。"""
+        saved = self._read_saved_metas()
+        norm = lambda p: os.path.normcase(os.path.abspath(p))
+        saved_enabled = {norm(p): e for p, e in saved}
+        # 内置词库
+        if os.path.exists(BUILTIN):
+            en = saved_enabled.get(norm(BUILTIN), True)
+            self._import_path(BUILTIN, silent=True, enabled=en)
+        # 用户导入的词库
+        for p, e in saved:
+            if norm(p) != norm(BUILTIN):
+                self._import_path(p, silent=True, enabled=e)
 
     def _save_paths(self):
-        paths = getattr(self, "_paths", [])
         with open(CONFIG, "w", encoding="utf-8") as f:
-            json.dump(paths, f, ensure_ascii=False, indent=2)
+            json.dump(self._metas, f, ensure_ascii=False, indent=2)
 
-    def _import_path(self, path: str, silent: bool = False):
+    def _import_path(self, path: str, silent: bool = False, enabled: bool = True) -> bool:
         try:
             d = load_dict(path)
         except Exception as e:
@@ -91,9 +109,7 @@ class MiniDictApp:
             return False
         self._seen.add(key)
         self.dicts.append(d)
-        if not hasattr(self, "_paths"):
-            self._paths = []
-        self._paths.append(path)
+        self._metas.append({"path": path, "enabled": bool(enabled)})
         self._save_paths()
         if not silent:
             messagebox.showinfo("导入成功", f"已导入：{d.name}\n词条数：{len(d)}")
@@ -247,15 +263,66 @@ class MiniDictApp:
         self.status = ttk.Label(bottom, text="", foreground="#555555")
         self.status.pack(side="left")
         ttk.Button(bottom, text="我的单词", command=self._open_mywords).pack(side="right")
-        ttk.Button(bottom, text="导入词库…", command=self._on_import).pack(side="right", padx=8)
+        ttk.Button(bottom, text="词库管理", command=self._open_dictmgr).pack(side="right", padx=8)
+        ttk.Button(bottom, text="导入词库…", command=self._on_import).pack(side="right")
         self._refresh_status()
         self._show_welcome()
 
     def _refresh_status(self):
-        total = sum(len(d) for d in self.dicts)
+        total = sum(len(d) for d, m in zip(self.dicts, self._metas) if m.get("enabled", True))
+        n_on = sum(1 for m in self._metas if m.get("enabled", True))
         self.status.configure(
-            text=f"词库 {len(self.dicts)} 个 · 词条 {total} 条 · 我的单词 {len(self.mywords)} 个"
+            text=f"词库 {n_on}/{len(self._metas)} 个启用 · 词条 {total} 条 · 我的单词 {len(self.mywords)} 个"
         )
+
+    # ---------- 词库管理 ----------
+    def _open_dictmgr(self):
+        win = tk.Toplevel(self.root)
+        win.title("词库管理")
+        win.geometry("560x380")
+        win.transient(self.root)
+
+        ttk.Label(win, text="勾选启用，取消勾选停用；查询只使用已启用的词库。", padding=(12, 10, 12, 4)).pack(anchor="w")
+
+        frame = ttk.Frame(win, padding=(12, 0, 12, 0))
+        frame.pack(fill="both", expand=True)
+
+        rows: list[ttk.Frame] = []
+
+        def rebuild():
+            for r in rows:
+                r.destroy()
+            rows.clear()
+            for i, (d, meta) in enumerate(list(zip(self.dicts, self._metas))):
+                row = ttk.Frame(frame)
+                row.pack(fill="x", pady=2)
+                var = tk.BooleanVar(value=bool(meta.get("enabled", True)))
+
+                def on_toggle(i=i, v=var):
+                    self._metas[i]["enabled"] = bool(v.get())
+                    self._save_paths()
+                    self._refresh_status()
+                    self._do_search()
+
+                name = f"{d.name}（{len(d)} 条）" + ("" if var.get() else "  [已停用]")
+                ttk.Checkbutton(row, text=name, variable=var, command=on_toggle).pack(side="left")
+
+                def on_del(i=i):
+                    path = self._metas[i]["path"]
+                    if not messagebox.askyesno("删除词库", f"从词库列表移除？\n\n{path}\n\n（只移除引用，不删除文件）"):
+                        return
+                    self._metas.pop(i)
+                    self.dicts.pop(i)
+                    self._save_paths()
+                    self._refresh_status()
+                    self._do_search()
+                    rebuild()
+
+                ttk.Button(row, text="移除", width=6, command=on_del).pack(side="right")
+                rows.append(row)
+
+        rebuild()
+        ttk.Button(win, text="关闭", command=win.destroy).pack(pady=(4, 10))
 
     def _show_welcome(self):
         self.current_word = ""
@@ -275,7 +342,9 @@ class MiniDictApp:
             self._show_welcome()
             return
         results = []
-        for d in self.dicts:
+        for d, meta in zip(self.dicts, self._metas):
+            if not meta.get("enabled", True):
+                continue
             found = d.lookup(word)
             if found:
                 results.append((d.name, found))
@@ -288,7 +357,9 @@ class MiniDictApp:
             zh_hits = []
             if HAS_CJK.search(word):
                 seen = set()
-                for d in self.dicts:
+                for d, meta in zip(self.dicts, self._metas):
+                    if not meta.get("enabled", True):
+                        continue
                     for w, seg in d.search_zh(word, 40):
                         if w.lower() not in seen:
                             seen.add(w.lower())
@@ -307,8 +378,9 @@ class MiniDictApp:
                 self.text.insert("end", "\n")
             # 给前缀提示
             sugg = []
-            for d in self.dicts:
-                sugg.extend(d.prefix(word, 8))
+            for d, meta in zip(self.dicts, self._metas):
+                if meta.get("enabled", True):
+                    sugg.extend(d.prefix(word, 8))
             sugg = sorted(set(sugg))[:10]
             if sugg:
                 self.text.insert("end", "相似单词：", "dict")
