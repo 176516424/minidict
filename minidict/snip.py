@@ -298,6 +298,7 @@ class SnipMixin:
             sniplog.end("sentence view")
             self._restore_after_snip()
             self.msg.config(text=f"识别到句子：{text[:40]}", foreground="#555555")
+            self._qlog_source = "snip"
             self._show_sentence(text, tokens)
             self._snip_popup(bbox, text, tokens)
             return
@@ -309,6 +310,7 @@ class SnipMixin:
         self.msg.config(text=f"识别到：{text[:40]}", foreground="#555555")
         # 输入框完整回填识别原文；查询对象仍是首词（单词/短语模式）
         self.var.set(text)
+        self._qlog_source = "snip"
         self._render_results(query, record=True)
         self._restore_after_snip()
         sniplog.end("done")
@@ -403,6 +405,7 @@ class SnipMixin:
         def open_main():
             close()
             self._show_main()
+            self._qlog_source = "click"
             self._do_search()
 
         tk.Button(foot, text="主窗查看完整释义", command=open_main, relief="flat",

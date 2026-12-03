@@ -120,6 +120,45 @@ MDX 只建词索引、释义按需解压，大词库不整本进内存；MDX 碎
 
 ---
 
+## 查询数据分析（给 AI 喂数据）
+
+每次查词都会把结构化记录写进本机 SQLite `queries.db`（**个人数据，不进 git**），
+供后续导出给 AI 做行为分析——例如找出高频查词、翻译方向偏好、命中率短板。
+日志是旁路：写库失败静默跳过，绝不影响查词。
+
+字段（`queries` 表）：
+
+| 字段 | 含义 |
+|---|---|
+| `ts` | ISO8601 时间戳（本地，毫秒） |
+| `query` | 查询原文 |
+| `kind` | 形态：`word` / `zh`（中文反查）/ `multi` / `sentence` / `miss` |
+| `source` | 来源：`entry`（回车/按钮）/ `typing`（逐键）/ `suggest`（联想）/ `click`（点词）/ `snip`（截图取词） |
+| `hit` / `n_results` | 是否命中 / 命中词条数 |
+| `dicts` | 命中的词库名（JSON 数组） |
+| `elapsed_ms` | 查询耗时 |
+| `session` | 启动会话标识（同一次运行相同，便于分组） |
+
+导出工具：
+
+```bash
+python tools/export_queries.py                       # 打印统计摘要（默认）
+python tools/export_queries.py --out q.jsonl         # 全部导出为 JSONL（喂 LLM 首选）
+python tools/export_queries.py --last 200 --out recent.jsonl
+python tools/export_queries.py --since 2026-12-03T00:00:00 --out today.jsonl
+python tools/export_queries.py --fmt csv --out q.csv --stats-out summary.json
+```
+
+JSONL 每行一条记录，可直接作为上下文喂给 AI。分析 prompt 示例：
+
+> 以下是我的查词记录（JSONL）。请统计最常查的 20 个词、中文反查占比、
+> 命中率低的查询及其可能原因，并建议我应该重点补哪些词库。
+
+数据量上限默认 10 万条，超出后自动删最旧的；如需调整，改 `QueryLog(max_rows=...)`。
+清空记录可在 Python 里调 `QueryLog(path).clear()`。
+
+---
+
 ## 测试
 
 脚本式测试（非 pytest 收集式），在仓库根目录直接运行：
@@ -131,6 +170,7 @@ python tests/test_dictlib.py       # 词库解析细节
 python tests/test_hotkeys.py       # 热键绑定、队列分发、截图恢复
 python tests/test_offline_mt.py    # 双向离线译文层降级与并列渲染（假翻译器）
 python tests/test_ocr_vendor.py    # vendor wheel 选包矩阵 / 解压 / 导入
+python tests/test_querylog.py      # SQLite 查询行为日志（写入/统计/导出/并发/降级）
 python tests/test_snip_popup.py    # 取词弹窗（需图形环境）
 python tests/test_tips.py          # 输入联想（需图形环境）
 python tests/test_ocr.py           # OCR 查词链路（需图形环境 + OCR 运行库）
@@ -138,8 +178,8 @@ python tests/test_ocr.py           # OCR 查词链路（需图形环境 + OCR �
 
 Linux / 无头环境先起 `Xvfb :99 -screen 0 1440x900x24 &` 并设 `DISPLAY=:99`。
 
-最近一轮结果：affix 29、assembly 57、dictlib 5、hotkeys 38、offline_mt 23、
-ocr_vendor 24、snip_popup 24 全部通过；tips / ocr 在无头环境跳过。
+最近一轮结果：affix 29、assembly 57、dictlib 15、hotkeys 38、offline_mt 23、
+ocr_vendor 24、querylog 38、snip_popup 24 全部通过；tips / ocr 在无头环境跳过。
 
 ---
 
@@ -148,14 +188,19 @@ ocr_vendor 24、snip_popup 24 全部通过；tips / ocr 在无头环境跳过。
 ```
 minidict/
 ├── minidict/
-│   ├── app.py           # Tkinter 界面、查词/句视图、截图取词、弹窗、发音
+│   ├── app.py           # Tkinter 主窗装配、查询管线、热键、发音
 │   ├── dictlib.py       # 词库加载、归一化、中文反查、MDX/StarDict、历史/生词
 │   ├── affix.py         # Hunspell 词缀引擎
 │   ├── fuzzy.py         # 模糊匹配（RapidFuzz 可选）
 │   ├── offline_mt.py    # 双向离线译文（CTranslate2，vendor/mt）
 │   ├── hotkeys.py       # 全局热键（Windows）
 │   ├── ocr.py           # 离线 OCR + 小字放大
-│   └── sniplog.py       # 截图取词日志模式（文本日志 + 选区图）
+│   ├── sniplog.py       # 截图取词日志模式（文本日志 + 选区图）
+│   ├── querylog.py      # SQLite 查询行为日志（导出给 AI 分析）
+│   ├── snip.py          # 截图取词链路 mixin
+│   ├── subwindows.py    # 词库/历史/生词副窗 mixin
+│   ├── render.py        # 词条分层排版 mixin
+│   └── sentence.py      # 句子视图/组装 mixin
 ├── minidict.cmd         # Windows 启动器
 ├── assets/              # 内置示例词库与生词种子
 ├── tests/               # 脚本式测试

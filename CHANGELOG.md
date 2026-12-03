@@ -18,6 +18,9 @@
 - **发音**：500ms 去抖防叠音；按中英文选 `zh-*` / `en-*` 语音。
 
 ### 新增
+- **查询行为日志（SQLite）**：每次查词落库 `queries.db`（query/kind/source/hit/n_results/dicts/
+  elapsed_ms/session），零第三方依赖、线程安全、写失败静默；`tools/export_queries.py` 导出
+  JSONL/CSV/统计供 AI 分析；上限 10 万条自动裁剪。个人数据不进 git。
 - **截图取词日志模式**：`logs/snip/snip-YYYYMMDD.log`（run 级全链路埋点）+ `crops/` 选区图（保留 20 张）；
   7 天自动清理旧日志；已加入 `.gitignore`。
 - **返回整句导航**：截图整句视图点词进详情后，顶部「← 返回整句」可回到原句并恢复输入框。

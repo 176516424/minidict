@@ -2,6 +2,7 @@
 """句子视图与多词组装渲染 mixin（从 app.py 纯搬移，逻辑不变）。"""
 import re
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -350,6 +351,8 @@ class SentenceMixin:
         """截图整句入口：与输入框同一套形态分发——multi 紧凑卡片 /
         sentence 句子视图（原句标题 + 位置序编号行 + 覆盖行 + 译文层）。
         组装不出任何行时退化为逐词可点 + 自动查首词。"""
+        import time as _time
+        _qlog_t0 = _time.perf_counter()
         rows = self._sentence_assembly(text)
         self.text.delete("1.0", "end")
         if rows:
@@ -364,6 +367,7 @@ class SentenceMixin:
                 self._render_sentence_view(text, tokens, rows, label="截图整句")
             else:
                 self._render_assembly(text, rows, label="截图词组")
+            self._qlog_finish(text, kind, True, len(rows), [], _qlog_t0)
             return
         phrase = self._phrase_query(tokens)
         phrase_set = set(phrase.casefold().split()) if phrase else set()

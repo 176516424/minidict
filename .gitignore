@@ -45,3 +45,8 @@ vendor/mt/*.argosmodel
 
 # 截图取词日志模式（sniplog：文本日志 + crops 选区图）
 logs/
+
+# 查询行为日志（SQLite，个人数据）
+queries.db
+queries.db-wal
+queries.db-shm

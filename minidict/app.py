@@ -25,6 +25,7 @@ from minidict.snip import SnipMixin
 from minidict.subwindows import SubwindowMixin
 from minidict.render import RenderMixin
 from minidict.sentence import SentenceMixin
+from minidict.querylog import get_log
 
 ASSETS = os.path.join(ROOT, "assets")          # 随程序分发的数据文件
 BUILTIN = os.path.join(ASSETS, "builtin.csv")
@@ -118,6 +119,10 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
         self._seed_mywords()
 
         self.history = History(HISTORY)
+
+        # 查询行为日志（SQLite，旁路；写失败不影响主流程）
+        self.querylog = get_log()
+        self._qlog_source = "entry"  # 本次查询来源，_qlog_finish 消费后复位
 
         self.current_word = ""  # 当前查到的词（供收藏）
         self._speak_after_id = None  # 发音去抖的 after 任务 id
@@ -855,6 +860,7 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
     def _debounced_search(self):
         self._debounce_id = None
         # 逐键输入只做即时查询，不写历史（避免 study 拆成 s/st/stu/stud/study 五条）
+        self._qlog_source = "typing"   # 行为日志区分逐键 vs 显式查询
         self._do_search(record=False)
         self._refresh_tips()
 
@@ -944,6 +950,7 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
         word = self._tip_items[cur[0]][1]
         self._hide_tips()
         self.var.set(word)
+        self._qlog_source = "suggest"
         self._do_search()
 
     def _tip_click(self, event):
@@ -976,8 +983,26 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
             return
         self._render_results(word, record=record)
 
+    def _qlog_finish(self, word: str, kind: str, hit: bool, n_results: int,
+                     dicts: list[str] | None, t0: float) -> None:
+        """把一次查询写进行为日志（旁路，异常已在 QueryLog 内静默）。
+
+        来源(self._qlog_source)消费后复位，避免影响下一次查询。
+        """
+        source = getattr(self, "_qlog_source", "entry") or "entry"
+        self._qlog_source = "entry"
+        try:
+            elapsed = int((time.perf_counter() - t0) * 1000)
+            self.querylog.record(
+                word, kind=kind, source=source, hit=hit,
+                n_results=n_results, dicts=dicts or [], elapsed_ms=elapsed)
+        except Exception:
+            pass
+
     def _render_results(self, word: str, record: bool = True, clear: bool = True):
         """查 word 并渲染结果；clear=False 时不清屏（句子模式下接在句视图后面）。"""
+        import time as _time
+        _qlog_t0 = _time.perf_counter()
         # 查找顺序（借鉴欧路：显示词库吃词根，Hunspell 词缀库兜底）：
         # 1) 显示词库直查  2) 词缀引擎还原词根后回查显示词库
         # 3) 盲拆规则兜底  4) 词缀库自身的词形还原/词族展示
@@ -1043,6 +1068,7 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
                 self._update_star()
                 if record:
                     self.history.add(word)
+                self._qlog_finish(word, kind, True, len(assembly), [], _qlog_t0)
                 return
             # 中文反查：释义含中文时，去反向索引里找英文词头
             zh_hits = []
@@ -1093,6 +1119,9 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
             # 放在反查/建议之后，与英文句视图的译文层位置一致
             if HAS_CJK.search(word):
                 self._render_mt_block(word)
+            zh_kind = "zh" if HAS_CJK.search(word) else "miss"
+            self._qlog_finish(word, zh_kind, bool(zh_hits), len(zh_hits),
+                              [d for _w, _s, d in zh_hits], _qlog_t0)
             return
 
         self.current_word = word
@@ -1112,12 +1141,16 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
             for e in entries:
                 self._insert_entry(e.definition, dname)
                 self.text.insert("end", "\n")
+        self._qlog_finish(word, self._query_kind(word), True,
+                          sum(len(entries) for _d, entries in results),
+                          [d for d, _e in results], _qlog_t0)
 
     def _goto_word(self, word: str):
         # 从句视图点词进入详情：记住原句上下文，详情顶部给「← 返回整句」
         self._back_to_sent = getattr(self, "_sent_ctx", None)
         self.var.set(word)
         self.entry.focus_set()
+        self._qlog_source = "click"
         self._do_search()
 
     def _render_back_link(self):
