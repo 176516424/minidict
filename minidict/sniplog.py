@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import os
 import time
 import traceback
@@ -22,6 +23,7 @@ from minidict import ROOT
 _DIR = os.path.join(ROOT, "logs", "snip")
 _CROPS = os.path.join(_DIR, "crops")
 _KEEP_CROPS = 20          # crops 目录只保留最近 N 张裁剪图
+_KEEP_DAYS = 7            # 文本日志只保留最近 N 天（含今天），按文件名日期判断
 
 _current: str | None = None   # 当前 run id（None 表示不在 run 中 / 日志不可用）
 _day: str | None = None       # 当前日志文件对应的日期（跨天滚动）
@@ -37,6 +39,7 @@ def begin() -> str | None:
     global _current, _day
     try:
         os.makedirs(_DIR, exist_ok=True)
+        _prune_logs()
         run = time.strftime("%H%M%S") + f"-{os.getpid() % 10000:04d}"
         if _current:    # 上一个 run 没走到任何 end（如遮罩被 F4 重新触发顶掉）
             _write(f"===== run {_current} superseded by {run} =====")
@@ -94,6 +97,30 @@ def save_crop(img) -> str | None:
         return path
     except Exception:
         return None
+
+
+def _prune_logs():
+    """按文件名日期删除超过 _KEEP_DAYS 天的 snip-*.log；失败静默。
+
+    只做一次 os.listdir、不递归；文件名格式不合法或非日志文件一律不动。
+    """
+    try:
+        today = datetime.date.today()
+        cutoff = today - datetime.timedelta(days=_KEEP_DAYS - 1)
+        for name in os.listdir(_DIR):
+            if not (name.startswith("snip-") and name.endswith(".log")):
+                continue
+            stamp = name[5:-4]
+            if len(stamp) != 8 or not stamp.isdigit():
+                continue
+            try:
+                day = datetime.datetime.strptime(stamp, "%Y%m%d").date()
+            except ValueError:
+                continue
+            if day < cutoff:
+                os.unlink(os.path.join(_DIR, name))
+    except Exception:
+        pass
 
 
 def _prune_crops():
