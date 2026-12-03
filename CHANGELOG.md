@@ -27,6 +27,9 @@
 ### 优化
 - `dictlib` MDX 块定位线性扫描改 bisect；删除死代码。
 - README 全量重写，词库获取章节留出 Oxford_mdict 下载地址占位符。
+- **app.py 拆分**：2427 行上帝类按职责抽成 4 个 mixin——`snip.py`（截图链路）、
+  `subwindows.py`（词库/历史/生词副窗）、`render.py`（词条排版）、`sentence.py`（句子/组装视图）；
+  app.py 降到 1234 行。四步均为 AST 校验的纯搬移，行为不变。
 
 ## 2026-12-03 — 功能成型
 
