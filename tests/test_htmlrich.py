@@ -10,6 +10,9 @@
 4. MddDict：read_bytes 记录字节读取（fake 记录块）与 resource 路径归一化命中
 5. audio.play：非 Windows/空数据返回 False（不真发声）
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import io
 import os
 import sys
@@ -232,6 +235,24 @@ hr.render_html(text, '<span class="top"><span display="block">inner</span></span
 check_true("display:block 闭标签换行",
            "\n" in text.get("1.0", "end-1c"))
 check_true("嵌套 span 内容保留", "inner" in text.get("1.0", "end"))
+
+print("== Oxford 词性标签回退样式 ==")
+text.delete("1.0", "end")
+hr.render_html(text, '<span class="head">run</span>'
+                     '<span class="pos" style="background-color:#cc0000;'
+                     'color:#ffffff">verb</span>'
+                     '<span class="definition">move fast</span>')
+check("词性标签独立成行", text.get("1.0", "end").strip(),
+      "run\nverb\nmove fast")
+pos_idx = text.search("verb", "1.0", "end")
+pos_tags = [t for t in text.tag_names(pos_idx) if t.startswith("rich")]
+check_true("词性标签保留红底白字",
+           any(text.tag_cget(t, "background") == "#cc0000"
+               and text.tag_cget(t, "foreground") == "#ffffff"
+               for t in pos_tags))
+check_true("词性标签加粗",
+           any("bold" in str(text.tag_cget(t, "font")).lower()
+               for t in pos_tags))
 
 print("== 链接 tag 缓存：同样式不同目标不得复用 ==")
 # 回归：tag 缓存键只含样式时，两个同样式链接复用同一 tag，第二个的

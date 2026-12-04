@@ -4,6 +4,9 @@
 render 集成三级回退（Tkhtml → htmlrich → 纯文本）、frame 清理。
 真实 Oxford O8C 词典在 tests 不可用时用合成 MdxDict stub。
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import sys
 import os
 
@@ -33,13 +36,15 @@ from minidict import richweb
 
 print("== available ==")
 HAVE_TKHTML = richweb.available()
+if sys.platform == "win32":
+    check("Windows wheel bundle enables Tkhtml3", HAVE_TKHTML, True)
 if HAVE_TKHTML:
     check("tkinterweb + Tkhtml 二进制可用", True, True)
     # 二次调用走缓存
     check("available 幂等", richweb.available(), True)
 else:
-    # CI 无 vendor/wheels：Tkhtml 相关渲染段跳过，纯逻辑段照跑
-    print("  跳过：Tkhtml 不可用（无 vendor wheels），只跑纯逻辑段")
+    # Windows wheel 缺失会在上方断言失败；其他平台没有随仓库打包的 Tkhtml 二进制。
+    print("  跳过：当前平台 Tkhtml 不可用，只跑纯逻辑段")
     check_true("available 幂等（连续两次一致）",
                richweb.available() == richweb.available())
 

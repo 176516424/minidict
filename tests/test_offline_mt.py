@@ -12,6 +12,9 @@
 
 运行：python tests/test_offline_mt.py
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import os
 import sys
 import time
@@ -80,6 +83,7 @@ try:
     print("== 无模型降级 ==")
     offline_mt.reset()
     _orig_load = offline_mt._load
+    _orig_model_dirs = offline_mt.model_dirs
     # 「无引擎」要显式模拟：本机放了真实模型时，reset() 后懒加载会把
     # 真模型装回来，必须暂换 _load 才能测降级路径
     offline_mt._load = lambda direction=None: None
@@ -97,6 +101,9 @@ try:
 
     offline_mt.reset()
     offline_mt._load = _orig_load
+    # UI 渲染先检查模型目录；fake translator 不依赖磁盘模型，因此显式
+    # 模拟目录存在，避免无模型的 CI 环境提前跳过整句译文层。
+    offline_mt.model_dirs = lambda: ["<fake-model>"]
     offline_mt._translators["en>zh"] = _Fake()
 
     root = tk.Tk()
@@ -156,6 +163,7 @@ try:
     print("== 并发加载锁 ==")
     offline_mt.reset()
     offline_mt._load = _orig_load
+    offline_mt.model_dirs = _orig_model_dirs
     if offline_mt.model_dirs():
         import threading as _th
         offline_mt.reset()

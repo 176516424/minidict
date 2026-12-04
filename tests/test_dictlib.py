@@ -6,6 +6,9 @@ another/do 等词只是例句翻译里含「没有」，不应排在 without/lac
 这类以「没有」为主释义的词前面。
 运行：python tests/test_dictlib.py
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import os
 import sys
 import tempfile

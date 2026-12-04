@@ -13,6 +13,9 @@
 
 运行：python tests/test_assembly.py
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import os
 import sys
 

@@ -3,7 +3,7 @@
 本项目按 `Keep a Changelog` 约定记录用户可见变更。版本采用语义化 `vMAJOR.MINOR.PATCH`，
 当前版本 **v0.3.0**；尚未正式打 tag，版本以 [README.md 版本说明](README.md#版本说明) 为准。
 
-## v0.3.0 — 2026-12-03 — 稳定性与性能专项
+## v0.3.0 — 2026-12-04 — 稳定性与性能专项
 
 ### 修复（2026-12-04 补·可靠性审计 5 项）
 - **MDX/StarDict 文件句柄前后台竞态**：`_read_record`/`read_bytes` 共享同一
@@ -87,9 +87,10 @@
   「⤢」此刻才回填主窗并查询（记历史）。长句仍进主窗句子视图。
 - **富文本引擎升级：tkinterweb（Tkhtml3 内核，MDict PC 同款）**——
   用户建议引入开源 UI 库解决手搓子集渲染器的样式局限。HTML 4.01 +
-  CSS 2.1 全兼容（表格/列表/嵌套布局/图片）；vendor wheels 可选加载
-  （tkinterweb 4.25.5 纯 py + tkinterweb_tkhtml 2.3.0 win_amd64），
-  未装时自动回退自研 htmlrich、再回退纯文本，三级链不破坏零依赖底线。
+  CSS 2.1 全兼容（表格/列表/嵌套布局/图片）；随仓库附带并校验
+  （tkinterweb 4.25.5 纯 py + tkinterweb_tkhtml 2.3.0 win_amd64），首次运行按需
+  解压到用户缓存；其他平台或加载失败时自动回退自研 htmlrich、再回退纯文本，
+  三级链不破坏零依赖底线。wheel 来源与 SHA-256 见 `vendor/wheels/README.md`。
   资源经官方 request_func 拦截（文本 str/二进制 bytes 分型、锚点剥离、
   外域 URL 不拦截），sound:// / bword:// 链接照常分发；HtmlFrame(shrink
   +textwrap) 嵌结果区随窗口宽自适应；清理挂进所有 Text 清除点。

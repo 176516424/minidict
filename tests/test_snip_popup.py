@@ -3,6 +3,9 @@
 
 运行：DISPLAY=:99 python3 tests/test_snip_popup.py
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import json
 import os
 import sys

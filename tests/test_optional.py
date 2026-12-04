@@ -5,6 +5,9 @@
 可用分支、fuzzy 两种分支、清掉 fake 后的降级不变量。
 运行：python tests/test_optional.py
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import difflib
 import os
 import sys
