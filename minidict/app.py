@@ -367,55 +367,29 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
 
     def _render_head_actions(self, narrow: bool | None = None,
                              avail_width: int | None = None):
-        """结果词头动作（发音/收藏）：嵌入标题行尾。
-        窄窗另起一行并靠右（原生 tk.Frame 占满可用宽度，按钮 side=right 右贴）；
-        词形还原标注由调用方放到按钮行之后或独立行。
-        无当前词（空态/未找到/反查）不出现——按钮自然不可点，
-        发音也不会再读输入框里的残留文本。
-        avail_width 供测试注入可用宽度；不传时仍从 text 实时宽度取。"""
+        """结果动作栏（UI-06 抽离）：发音/收藏移入第二层 actionbar，
+        不再 window_create 嵌入 Text 正文——滚动时固定在结果区上方、
+        不随字体/换行错位、窄窗天然可用（独立行）。按钮作用对象=
+        当前词条（current_word）。无当前词（空态/未找到/反查）时整层
+        隐藏——发音不会读输入框残留文本。narrow/avail_width 参数保留
+        兼容旧调用方，抽层后不再需要分支。"""
         if not self.current_word:
+            self._hide_actionbar()
             return
-        if narrow is None:
-            narrow = self._is_narrow_window()
         try:
-            if narrow:
-                if avail_width is None:
-                    try:
-                        avail_width = int(self.text.winfo_width()) or int(
-                            self.text.winfo_reqwidth())
-                    except (tk.TclError, ValueError):
-                        avail_width = 0
-                avail = max(1, (avail_width or 0) - 28)
-                # ttk.Frame 的 width 在 Windows 主题下被忽略；用原生 tk.Frame
-                # + pack_propagate(False) 撑满可用宽度，按钮 side=right 才真正靠右。
-                bar = tk.Frame(self.text, width=avail, height=26,
-                               bg=self.text.cget("background"))
-                bar.pack_propagate(False)
-                # 先收藏后发音 → side=right 下视觉顺序为 发音→收藏（收藏最右）
-                self.star_btn = ttk.Button(bar, text="☆ 加入我的单词", width=15,
-                                           command=self._toggle_star)
-                self.star_btn.pack(side="right", padx=(6, 0))
-                ttk.Button(bar, text="🔊 发音", width=7,
-                           command=self._speak).pack(side="right")
-            else:
-                bar = ttk.Frame(self.text)
-                ttk.Button(bar, text="🔊 发音", width=7,
-                           command=self._speak).pack(side="left")
-                self.star_btn = ttk.Button(bar, text="☆ 加入我的单词", width=15,
-                                           command=self._toggle_star)
-                self.star_btn.pack(side="left", padx=(6, 0))
+            for w in self.actionbar.winfo_children():
+                w.destroy()
+            ttk.Label(self.actionbar, text=f"词条动作：{self.current_word}",
+                      foreground=_ui.INK_GRAY).pack(side="left")
+            self.star_btn = ttk.Button(self.actionbar, text="☆ 加入我的单词",
+                                       width=15, command=self._toggle_star)
+            self.star_btn.pack(side="right")
+            ttk.Button(self.actionbar, text="🔊 发音", width=7,
+                       command=self._speak).pack(side="right", padx=(0, 6))
         except tk.TclError:
             return
         self._update_star()
-        try:
-            if narrow:
-                self.text.insert("end", "\n")
-                self.text.window_create("end", window=bar)
-            else:
-                self.text.insert("end", "  ", "def")
-                self.text.window_create("end", window=bar)
-        except tk.TclError:
-            pass
+        self._show_actionbar()
 
     # ---------- UI ----------
     def _build_ui(self):
@@ -1455,6 +1429,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                 self.text.insert("end", "反查无命中，换一个词试试\n", "miss")
             else:
                 self.text.insert("end", f"未找到 “{word}”\n\n", "miss")
+            self._hide_actionbar()   # 无结果：词条动作层随状态隐藏（UI-06）
             # 拼写建议（借鉴欧路 SuggestMgr：编辑距离近似）+ 前缀提示
             sugg: list[str] = []
             for d in self._active_dicts():

@@ -389,29 +389,37 @@ try:
     finally:
         a._pos_cache = pos_cache_saved
 
-    print("== 窄窗词头折行（按钮真正靠右） ==")
+    print("== 词条动作抽离到操作栏（UI-06）==")
     a.current_word = "studies"
     a.text.delete("1.0", "end")
     a.text.insert("end", "studies", "head")
     a.text.insert("end", "\n")
     a.text.insert("end", "  → 词形还原：study", "dict")
-    a._render_head_actions(narrow=True, avail_width=532)
+    a._render_head_actions(narrow=True, avail_width=532)   # 参数保留兼容，抽层后忽略
     narrow_lines = a.text.get("1.0", "end").split("\n")
     check("窄窗查询词独占一行", narrow_lines[0], "studies")
-    check_true("窄窗词形还原独立成行", "词形还原：study" in narrow_lines[1])
-    # 取 text 里嵌入的 frame，验证原生 tk.Frame 宽度与 side=right 后的真实坐标
-    bar = a.text.nametowidget(a.text.window_names()[0])
-    speak = next((c for c in bar.winfo_children() if c is not a.star_btn), None)
-    # withdrawn 下 Tk 不算 pack 几何（winfo_x 恒为 0）；临时映射一帧强制计算后收回
+    check_true("词形还原仍在正文", "词形还原：study" in a.text.get("1.0", "end"))
+    check_true("正文不再嵌入动作控件（window_create 已移除）",
+               len(a.text.window_names()) == 0)
+    check_true("动作按钮在 actionbar 层",
+               a.star_btn.master is a.actionbar)
+    btns = {str(c.cget("text")) for c in a.actionbar.winfo_children()
+            if isinstance(c, tk.ttk.Button)}
+    check_true("发音/收藏按钮齐备",
+               "🔊 发音" in btns and "☆ 加入我的单词" in btns)
     root.deiconify()
     try:
         root.update()
-        layout = (bar.winfo_class(), bar.winfo_reqwidth(),
-                  speak is not None and a.star_btn.winfo_x() > speak.winfo_x())
+        check_true("操作栏已显示", a._actionbar_shown)
+        ab_y = a.actionbar.winfo_rooty()
+        tx_y = a.text.winfo_rooty()
+        check_true("操作栏在结果区上方（随滚动固定）", ab_y < tx_y)
     finally:
         root.withdraw()
-    check("窄窗按钮另起一行真正靠右（原生 Frame / 宽 504 / 收藏在发音右侧）",
-          layout, ("Frame", 504, True))
+    # 无当前词 → 整层隐藏（发音不读输入框残留）
+    a.current_word = ""
+    a._render_head_actions()
+    check_true("无当前词条动作层隐藏", not a._actionbar_shown)
 
     print("== ★ 词频星标不阻断 Oxford 分层解析 ==")
     running_defi = ('run·ning ★ / ˈrʌnɪŋ ; NAmE ˈrʌnɪŋ / noun , adjective '

@@ -23,6 +23,7 @@ hotkeys.json
 *.png
 !docs/screenshots/*.png
 !docs/ui-baseline/*.png
+!docs/ui-progress*/**
 run.log
 
 # 本地转换词库（如 Oxford MDX 转 CSV；词条内容有版权，不得提交）

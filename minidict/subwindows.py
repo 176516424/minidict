@@ -286,6 +286,7 @@ class SubwindowMixin:
         """短空态：两行提示（不写成功能说明书）。"""
         self.current_word = ""
         self._update_star()
+        self._hide_actionbar()   # 空态：词条动作层隐藏（UI-06）
         self.text.delete("1.0", "end")
         self.text.insert("1.0", "输入单词，或输入中文反查英文词\n", "welcome_tip")
         self.text.insert("end", self._welcome_tip(), "dict")
