@@ -493,6 +493,11 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         ttk.Button(bottom, text="词库管理", command=self._open_dictmgr).pack(side="right", padx=8)
         self.hint = ttk.Label(bottom, text="", foreground="#1a5fb4")
         self.hint.pack(side="right", padx=(0, 12))
+        # 📌 固定主窗：置顶钉住（GoldenDict 图钉语义），方便划词/截图时对照结果；
+        # pack 在 hint 之后=排最左；窄窗时文案切短「📌」（_sync_hint_visibility）
+        self.pin_btn = ttk.Button(bottom, text="📌 固定", width=8,
+                                  command=self._toggle_pin)
+        self.pin_btn.pack(side="right", padx=(8, 0))
         # 窄窗底栏：随主窗尺寸隐藏/恢复热键提示（四按钮顺序不变）
         self.root.bind("<Configure>", self._sync_hint_visibility)
         self._sync_hint_visibility()
@@ -736,6 +741,27 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                 text=hkmod.status_hint(hkmod.build_bindings(self._hk_config)) + "　",
                 foreground="#555555")
 
+    def _toggle_pin(self):
+        """📌 固定/取消固定主窗：置顶（topmost）钉在当前位置，不被其他窗口
+        覆盖——划词气泡、截图取词时主窗结果始终可见（GoldenDict 图钉语义）。"""
+        pinned = not getattr(self, "_pinned", False)
+        self._pinned = pinned
+        try:
+            self.root.attributes("-topmost", pinned)
+        except tk.TclError:
+            return
+        btn = getattr(self, "pin_btn", None)
+        if btn is not None:
+            try:
+                if self._is_narrow_window():     # 窄窗：图标表达状态
+                    btn.config(text="📍" if pinned else "📌", width=3)
+                else:
+                    btn.config(text="📌 已固定" if pinned else "📌 固定", width=8)
+            except tk.TclError:
+                pass
+        self.msg.config(text="主窗已固定置顶" if pinned else "主窗已取消固定",
+                        foreground="#555555")
+
     def _sync_hint_visibility(self, *_):
         """<=560 窄窗隐藏热键提示、宽窗恢复；同时切换统计文案长度，
         保证底部四个按钮不被长统计挤出可视区。按钮本身不重排、不改写。"""
@@ -750,11 +776,28 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             if getattr(self, "_last_status_mode", None) != mode:
                 self._last_status_mode = mode
                 self._refresh_status()       # 统计随窗宽切档，先保四个按钮
+                self._sync_pin_button_text()  # 📌 按钮窄窗切短文案
             narrow = self._is_narrow_window()
             if narrow:
                 hint.pack_forget()
             elif not hint.winfo_ismapped():
                 hint.pack(side="right", padx=(0, 12))
+        except tk.TclError:
+            pass
+
+    def _sync_pin_button_text(self):
+        """📌 固定按钮随窗宽切换长短文案（窄窗只留图标）。"""
+        btn = getattr(self, "pin_btn", None)
+        if btn is None:
+            return
+        try:
+            if not btn.winfo_exists():
+                return
+            pinned = getattr(self, "_pinned", False)
+            if self._is_narrow_window():
+                btn.config(text="📍" if pinned else "📌", width=3)
+            else:
+                btn.config(text="📌 已固定" if pinned else "📌 固定", width=8)
         except tk.TclError:
             pass
 

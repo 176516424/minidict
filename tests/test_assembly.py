@@ -375,6 +375,20 @@ try:
                any("cre·den·tial" in l for l in a.text.get("1.0", "end").split("\n"))
                and "krəˈdenʃl" in a.text.get("1.0", "end"))
 
+    # == 📌 固定主窗（置顶图钉） ==
+    print("== 📌 固定主窗 ==")
+    check_true("固定按钮存在", getattr(a, "pin_btn", None) is not None)
+    check("默认不固定文案", a.pin_btn.cget("text"), "📌 固定")
+    check_true("默认非置顶", not getattr(a, "_pinned", False))
+    a._toggle_pin()
+    check_true("切换后进入固定态", getattr(a, "_pinned", False) is True)
+    check("固定态按钮文案", a.pin_btn.cget("text"), "📌 已固定")
+    check_true("置顶属性生效", bool(root.attributes("-topmost")))
+    a._toggle_pin()
+    check_true("再次切换取消固定", getattr(a, "_pinned", False) is False)
+    check("取消固定按钮文案复原", a.pin_btn.cget("text"), "📌 固定")
+    check_true("取消置顶属性", not bool(root.attributes("-topmost")))
+
     root.destroy()
 finally:
     # 还原守卫文件（测试期间写入的历史等全部回滚）
