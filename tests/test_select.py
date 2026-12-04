@@ -1,0 +1,171 @@
+# -*- coding: utf-8 -*-
+"""划词查词（select）测试。
+
+确定性策略：SendInput 只投递到系统前台窗口，自动化测试抢不到前台
+（Windows 前台锁），因此不真实发键；改为直接注入剪贴板状态驱动
+_select_poll 状态机 + 直调 _select_use_text 验证查词管线。
+send_ctrl_c 只断言 INPUT 结构正确（sizeof==40 on x64），不真发按键。
+
+零第三方依赖；需要带 tkinter 的 Python（Windows 用 C:\\Python312\\python.exe）。
+"""
+import ctypes
+import sys
+import time
+import tkinter as tk
+
+sys.path.insert(0, r"G:\code\minidict")
+
+from minidict import hotkeys as hkmod
+
+PASS = 0
+FAIL = 0
+
+
+def check(name, actual, expect):
+    global PASS, FAIL
+    ok = actual == expect
+    PASS += ok
+    FAIL += not ok
+    print(("PASS" if ok else "FAIL"), name, "" if ok else f"-> {actual!r} (want {expect!r})")
+
+
+def check_true(name, cond):
+    check(name, bool(cond), True)
+
+
+# ---------- 1. 热键配置 ----------
+
+check("默认配置 select=Ctrl+Q", hkmod.DEFAULT_CONFIG.get("select"), "Ctrl+Q")
+check("ACTION_NAMES 含划词中文名", hkmod.ACTION_NAMES.get("select"), "划词查词")
+actions = [b[0] for b in hkmod.build_bindings(hkmod.DEFAULT_CONFIG)]
+check_true("默认绑定含 select", "select" in actions)
+check_true("snip 仍是默认绑定第 1 项", actions and actions[0] == "snip")
+check_true("show 仍是默认绑定第 2 项", len(actions) > 1 and actions[1] == "show")
+check("tk_sequences Ctrl+Q", hkmod.tk_sequences("Ctrl+Q"),
+      ["<Control-q>", "<Control-Q>"])
+
+# ---------- 2. send_ctrl_c 结构正确性（不真发按键） ----------
+
+from minidict import select as selmod
+
+check_true("send_ctrl_c 在 win32 可导入", hasattr(selmod, "send_ctrl_c"))
+check("INPUT_SIZE 与平台规格一致",
+      selmod.INPUT_SIZE,
+      40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28)
+if hasattr(selmod, "_win_input_structs"):
+    _I, _K = selmod._win_input_structs()
+    check("真实 INPUT 结构字节数 == SendInput 规格",
+          ctypes.sizeof(_I), selmod.INPUT_SIZE)
+
+# ---------- 3. 词/句分流 ----------
+
+from minidict.select import classify
+
+check("单词 -> word", classify("dictionary"), ("word", "dictionary"))
+check("双词短语整体查询", classify("on hold"), ("word", "on hold"))
+check("三词短语无标点仍为 word", classify("look forward to"),
+      ("word", "look forward to"))
+check("含句末标点且>=3词 -> sentence",
+      classify("I really feel like having a word with you."),
+      ("sentence", "I really feel like having a word with you."))
+check(">=8词无标点 -> sentence",
+      classify("a b c d e f g h"), ("sentence", "a b c d e f g h"))
+check("中文无空格整段 word", classify("不方便"), ("word", "不方便"))
+check("首尾空白剥离", classify("  running  \n"), ("word", "running"))
+
+# ---------- 4. GUI：轮询状态机 + 查词管线 ----------
+
+has_gui = True
+try:
+    root_probe = tk.Tk()
+    root_probe.destroy()
+except tk.TclError:
+    has_gui = False
+    print("SKIP: 无 GUI 环境，跳过划词管线 e2e")
+
+if has_gui:
+    from minidict.app import MiniDictApp
+
+    root = tk.Tk()
+    app = MiniDictApp(root)
+    root.withdraw()
+    root.update()
+
+    def pump(deadline_s, ready):
+        end = time.time() + deadline_s
+        while time.time() < end:
+            root.update()
+            if ready():
+                return True
+            time.sleep(0.02)
+        return ready()
+
+    # 4a. 重入保护：inflight 期间直接拒绝（不触发 SendInput）
+    app._select_inflight = 1
+    app._select_grab()
+    check("inflight 期间提示正在划词", app.msg.cget("text"), "正在划词，请稍候…")
+    check("inflight 期间不重置标记", app._select_inflight, 1)
+    app._select_inflight = 0
+    root.update()
+
+    # 4b. 成功路径：注入「目标程序已复制」的剪贴板状态 -> poll 取词 + 恢复
+    root.clipboard_clear()
+    root.clipboard_append("KEEPME")
+    root.update()
+    app._select_inflight = 1
+    app._select_prev_clip = "KEEPME"
+    root.clipboard_clear()
+    root.clipboard_append("dictionary")   # 模拟目标程序复制了选中词
+    root.update()
+    app._select_poll()                    # 直调一次：应命中变化并完成
+    check("poll 取到选中文本进输入框", app.var.get(), "dictionary")
+    check_true("poll 状态栏划词反馈", app.msg.cget("text").startswith("划词"))
+    check_true("poll 后重入标记复位", app._select_inflight == 0)
+    check("原剪贴板文本已恢复", app._select_read_clip(), "KEEPME")
+    check_true("查词结果渲染", "dictionary" in app.text.get("1.0", "end").lower())
+
+    # 4c. 查询日志来源
+    from minidict.querylog import get_log
+    recent = get_log().recent(1)
+    check_true("查询日志来源 select", recent and recent[0].get("source") == "select",
+               ) if recent else check("查询日志来源 select", "empty", "select")
+
+    # 4d. 超时路径：剪贴板无变化 -> 未取到提示 + 剪贴板不被破坏
+    app._select_inflight = 1
+    app._select_prev_clip = "KEEPME"
+    app._select_deadline = 0
+    app._select_poll()
+    got = pump(6.0, lambda: "未取到" in app.msg.cget("text"))
+    check_true("无变化超时提示", "未取到" in app.msg.cget("text"))
+    check("超时路径剪贴板保持原样", app._select_read_clip(), "KEEPME")
+    check_true("超时后重入标记复位", app._select_inflight == 0)
+
+    # 4e. 非文本剪贴板（clipboard_get 抛错）-> prev=None，不崩
+    app._select_inflight = 1
+    app._select_prev_clip = None
+    app._select_deadline = 0
+    root.clipboard_clear()
+    app.msg.config(text="")               # 清掉 4d 残留提示，避免 ready 提前命中
+    root.update()
+    app._select_poll()
+    got = pump(6.0, lambda: "未取到" in app.msg.cget("text"))
+    check_true("空剪贴板超时不崩", "未取到" in app.msg.cget("text"))
+    check_true("空剪贴板路径重入复位", app._select_inflight == 0)
+
+    # 4f. 句视图分流：长句进 _show_sentence（桩替身）
+    rec = []
+    app._show_sentence = lambda t, tokens: rec.append(t)
+    app._select_use_text("I really feel like having a word with you today.")
+    check_true("长句分流到句视图", len(rec) == 1 and rec[0].startswith("I really"))
+    del app._show_sentence
+
+    # 4g. 词/短语管线：直调 use_text
+    app._select_use_text("on hold")
+    check("短语整体进输入框", app.var.get(), "on hold")
+    got = pump(8.0, lambda: "hold" in app.text.get("1.0", "end").lower())
+    check_true("短语查询结果渲染", "hold" in app.text.get("1.0", "end").lower())
+
+    root.destroy()
+
+print(f"\n{PASS} passed, {FAIL} failed")
+sys.exit(1 if FAIL else 0)

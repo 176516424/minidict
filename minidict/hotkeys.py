@@ -6,7 +6,8 @@
 - Linux / macOS：系统级热键无统一 API，降级为不可用（应用内快捷键仍有效）。
 
 热键配置：
-- 默认 DEFAULT_CONFIG：snip=F4（截图取词）、show=Ctrl+O（唤起主窗）
+- 默认 DEFAULT_CONFIG：snip=F4（截图取词）、show=Ctrl+O（唤起主窗）、
+  select=Ctrl+Q（划词查词）
 - 用户配置为字符串（如 "Ctrl+O"、"F4"），由应用层持久化到 hotkeys.json
 - 支持修饰键 Ctrl/Alt/Shift/Win + 主键 A-Z、0-9、F1-F24；
   全局热键必须带修饰键或为功能键（避免抢占普通打字键）
@@ -33,10 +34,10 @@ _MODS = {
 _MOD_ORDER = [("ctrl", "Ctrl"), ("alt", "Alt"), ("shift", "Shift"), ("win", "Win")]
 
 # 动作名 -> 中文名（设置界面与状态栏提示用）
-ACTION_NAMES = {"snip": "截图取词", "show": "唤起主窗"}
+ACTION_NAMES = {"snip": "截图取词", "show": "唤起主窗", "select": "划词查词"}
 
 # 默认热键配置 {动作: 键描述}
-DEFAULT_CONFIG = {"snip": "F4", "show": "Ctrl+O"}
+DEFAULT_CONFIG = {"snip": "F4", "show": "Ctrl+O", "select": "Ctrl+Q"}
 
 
 class HotkeyError(ValueError):

@@ -22,6 +22,7 @@ from minidict.dictlib import (
     normalize, word_forms, file_hash, HAS_CJK,
 )
 from minidict.snip import SnipMixin
+from minidict.select import SelectMixin
 from minidict.subwindows import SubwindowMixin
 from minidict.render import RenderMixin
 from minidict.sentence import SentenceMixin
@@ -99,7 +100,7 @@ _POS_ABBR_RE = re.compile(
     r"\.(?![A-Za-z])", re.I)
 
 
-class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
+class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceMixin):
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("MiniDict — 最小词典")
@@ -723,6 +724,8 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
             self._snip_capture()
         elif action == "show":
             self._show_main()
+        elif action == "select":
+            self._select_grab()
 
     def _show_main(self):
         """Ctrl+Alt+M：唤起主窗并聚焦输入框（对标欧路「划词/主窗」热键语义）。"""

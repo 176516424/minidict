@@ -6,6 +6,7 @@
     affix     Hunspell 词缀引擎（词形还原、词族生成）
     hotkeys   全局热键（RegisterHotKey，配置驱动）
     ocr       截图 OCR（RapidOCR，vendor wheels 零安装）
+    select    划词查词（SendInput 模拟复制 + 剪贴板取词）
 
 入口：pythonw -m minidict（见根目录 minidict.cmd）。
 """
