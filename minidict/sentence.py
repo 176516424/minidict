@@ -6,6 +6,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
+from minidict import ui as _ui
 from minidict.dictlib import HAS_CJK, normalize
 
 # 截图整句模式：虚词淡化（不作为自动主查询，但仍可点击查词）
@@ -48,8 +49,8 @@ _POS_ABBR_RE = re.compile(
     r"\.(?![A-Za-z])", re.I)
 # 词性着色唯一色表：图例 / 句视图 token / 组合查询行标签共用一份。
 # 名=蓝、动=绿、形/副=紫（#7c52c7 仅作形/副专用色，不用于其他词性）。
-POS_COLOR = {"名": "#1a5fb4", "动": "#26a269",
-             "形": "#7c52c7", "副": "#7c52c7"}
+POS_COLOR = {"名": _ui.POS_NOUN, "动": _ui.POS_VERB,
+             "形": _ui.POS_ADJ_ADV, "副": _ui.POS_ADJ_ADV}
 
 
 class SentenceMixin:
@@ -205,16 +206,16 @@ class SentenceMixin:
         # 名词蓝（默认实词色）、动词绿、形容/副词紫；色标见标题下的图例行
         phrase = next((w for w, k, _ in rows if k == "词组"), "")
         phr_words = set(phrase.casefold().split()) if phrase else set()
-        self.text.tag_config("sv_hl", font=("Segoe UI", 14, "bold"),
-                             foreground="#b14500")
+        self.text.tag_config("sv_hl", font=(_ui.FONT_FAMILY, 14, "bold"),
+                             foreground=_ui.ACCENT_ORANGE)
         self.text.tag_config("sv_w", font=("Segoe UI", 14),
                              foreground=POS_COLOR["名"])
         self.text.tag_config("sv_v", font=("Segoe UI", 14),
                              foreground=POS_COLOR["动"])
         self.text.tag_config("sv_m", font=("Segoe UI", 14),
                              foreground=POS_COLOR["形"])
-        self.text.tag_config("sv_stop", font=("Segoe UI", 14),
-                             foreground="#b0b0b0")
+        self.text.tag_config("sv_stop", font=(_ui.FONT_FAMILY, 14),
+                             foreground=_ui.INK_DISABLED)
         for m in re.finditer(r"[A-Za-z][A-Za-z'-]*", text):
             t = m.group(0)
             start = f"sv{m.start()}"
@@ -266,10 +267,10 @@ class SentenceMixin:
         """词性色标图例（句视图标题下）：每个类别用自身颜色渲染一次。"""
         items = [("名词", POS_COLOR["名"]), ("动词", POS_COLOR["动"]),
                  ("形/副", POS_COLOR["形"]),
-                 ("词组", "#b14500"), ("虚词", "#b0b0b0")]
+                 ("词组", _ui.ACCENT_ORANGE), ("虚词", _ui.INK_DISABLED)]
         for i, (name, color) in enumerate(items):
             tag = f"lg{i}"
-            self.text.tag_config(tag, font=("Segoe UI", 10), foreground=color)
+            self.text.tag_config(tag, font=_ui.F_SENT_SMALL, foreground=color)
             if i:
                 self.text.insert("end", " · ", "dict")
             self.text.insert("end", name, tag)

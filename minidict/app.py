@@ -17,6 +17,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from minidict import ROOT
+from minidict import ui as _ui
 from minidict.dictlib import (
     SimpleDict, Entry, load_dict, load_csv, MyWords, History,
     normalize, word_forms, file_hash, HAS_CJK,
@@ -105,8 +106,8 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("MiniDict — 最小词典")
-        self.root.geometry("720x560")
-        self.root.minsize(560, 420)
+        self.root.geometry(f"{_ui.DEFAULT_W}x{_ui.DEFAULT_H}")
+        self.root.minsize(_ui.MIN_W, _ui.MIN_H)
         # 回调异常兜底：pythonw 无控制台，按钮/热键里抛的异常默认无声消失
         # （主窗若已 withdraw 还会表现成「程序退出」）。改为落盘到日志。
         root.report_callback_exception = self._report_callback_exception
@@ -362,7 +363,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                 w = int(self.root.winfo_reqwidth())
             except (tk.TclError, ValueError):
                 w = 0
-        return bool(w and w <= 560)
+        return bool(w and w <= _ui.NARROW_W)
 
     def _render_head_actions(self, narrow: bool | None = None,
                              avail_width: int | None = None):
@@ -422,14 +423,14 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
 
         # 样式：已收藏状态的按钮 + 窗体底色（窗口/中框 #f3f3f3，与白底结果区分层级）
         style = ttk.Style()
-        style.configure("Starred.TButton", foreground="#c01c28")
+        style.configure("Starred.TButton", foreground=_ui.DANGER)
         try:
             for cls in ("TFrame", "TLabel"):
-                style.configure(cls, background="#f3f3f3")
+                style.configure(cls, background=_ui.BG_PAGE)
             # 快捷键窗的组合键显示框：白底描边（替代旧 tk groove 控件）
-            style.configure("Hk.TLabel", background="#ffffff",
-                            foreground="#333333", borderwidth=1, relief="solid")
-            root.configure(background="#f3f3f3")
+            style.configure("Hk.TLabel", background=_ui.BG_WHITE,
+                            foreground=_ui.INK_SOFT, borderwidth=1, relief="solid")
+            root.configure(background=_ui.BG_PAGE)
         except tk.TclError:
             pass
 
@@ -445,12 +446,12 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         # 固定占位，输入框后 pack 抢剩余空间——窄窗下按钮不再被压成图标。
         entryrow = ttk.Frame(top)
         entryrow.pack(fill="x")
-        self.entry = ttk.Entry(entryrow, textvariable=self.var, font=("Segoe UI", 14))
+        self.entry = ttk.Entry(entryrow, textvariable=self.var, font=_ui.F_WELCOME)
         search_btn = ttk.Button(entryrow, text="查词", command=self._do_search, width=8)
         # 截图取词并入搜索行（次要视觉：小字号/弱前景色，区别于主按钮）
         try:
-            style.configure("Snap.TButton", font=("Segoe UI", 9),
-                            foreground="#555555")
+            style.configure("Snap.TButton", font=(_ui.FONT_FAMILY, 9),
+                            foreground=_ui.INK_MUTED)
         except tk.TclError:
             pass
         snap_btn = ttk.Button(entryrow, text="📷 截图取词", style="Snap.TButton",
@@ -476,58 +477,58 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         mid.pack(fill="both", expand=True)
         self.text = tk.Text(
             mid, wrap="word", font=("Segoe UI", 12),
-            bg="#ffffff", fg="#1a1a1a", relief="solid", bd=1,
+            bg=_ui.BG_WHITE, fg=_ui.INK, relief="solid", bd=1,
             padx=12, pady=10,
         )
         self.text.pack(fill="both", expand=True, side="left")
         scroll = ttk.Scrollbar(mid, command=self.text.yview)
         scroll.pack(fill="y", side="right")
         self.text.configure(yscrollcommand=scroll.set)
-        # 词条分层排版（2026-12-03 规格）：
+        # 词条分层排版（2026-12-03 规格；样式常量见 ui.py——UI-01 集中定义）：
         # 查询词 16 粗近黑 / 词典词头 14 粗 + 间隔点次要色 / 音标 12 灰 /
         # 词性句型 11 斜体灰 / 义项号 12 粗蓝 / 释义 12 / 中文独立灰行
-        self.text.tag_config("head", font=("Segoe UI", 16, "bold"),
-                             foreground="#1a1a1a")            # 查询词（主词头）
-        self.text.tag_config("word", font=("Segoe UI", 14, "bold"),
-                             foreground="#1a5fb4")            # 可点词（词组行/反查/建议）
-        self.text.tag_config("hw", font=("Segoe UI", 14, "bold"),
-                             foreground="#1a1a1a")            # 词典词头（节内）
-        self.text.tag_config("hw_sep", font=("Segoe UI", 14, "bold"),
-                             foreground="#9a9a9a")            # 词头间隔点（次要色）
-        self.text.tag_config("ipa", font=("Segoe UI", 12),
-                             foreground="#555555")            # 音标（Segoe UI 自带 IPA）
-        self.text.tag_config("pos", font=("Segoe UI", 11, "italic"),
-                             foreground="#555555")            # 词性/句型/语法标注
-        self.text.tag_config("dict", foreground="#888888", font=("Segoe UI", 10))
-        self.text.tag_config("def", foreground="#222222", lmargin1=6, lmargin2=6)
-        self.text.tag_config("asm_title", font=("Segoe UI", 12, "bold"),
-                             foreground="#1a5fb4")
-        self.text.tag_config("miss", foreground="#c01c28")
-        self.text.tag_config("sep", foreground="#e0e0e0")     # 词库节间分隔线
+        self.text.tag_config("head", font=_ui.F_TITLE,
+                             foreground=_ui.INK)            # 查询词（主词头）
+        self.text.tag_config("word", font=_ui.F_HEAD,
+                             foreground=_ui.ACCENT)         # 可点词（词组行/反查/建议）
+        self.text.tag_config("hw", font=_ui.F_HEAD,
+                             foreground=_ui.INK)            # 词典词头（节内）
+        self.text.tag_config("hw_sep", font=_ui.F_HEAD,
+                             foreground=_ui.INK_SEP_DOT)     # 词头间隔点（次要色）
+        self.text.tag_config("ipa", font=_ui.F_IPA,
+                             foreground=_ui.INK_MUTED)      # 音标（Segoe UI 自带 IPA）
+        self.text.tag_config("pos", font=_ui.F_POS,
+                             foreground=_ui.INK_MUTED)      # 词性/句型/语法标注
+        self.text.tag_config("dict", foreground=_ui.INK_GRAY, font=_ui.F_DICT)
+        self.text.tag_config("def", foreground=_ui.INK_DEF, lmargin1=6, lmargin2=6)
+        self.text.tag_config("asm_title", font=_ui.F_ASM,
+                             foreground=_ui.ACCENT)
+        self.text.tag_config("miss", foreground=_ui.DANGER)
+        self.text.tag_config("sep", foreground=_ui.HAIRLINE)  # 词库节间分隔线
         # Oxford 式排版：义项 / 例句 / 译文
-        self.text.tag_config("sen_num", font=("Segoe UI", 12, "bold"), foreground="#1a5fb4")
+        self.text.tag_config("sen_num", font=_ui.F_ASM, foreground=_ui.ACCENT)
         self.text.tag_config("sen", lmargin1=6, lmargin2=28)
-        self.text.tag_config("ex_mark", font=("Segoe UI", 12, "bold"), foreground="#26a269")
-        self.text.tag_config("ex", lmargin1=26, lmargin2=26, foreground="#333333")
-        self.text.tag_config("cn", lmargin1=26, lmargin2=26, foreground="#6a6a6a")
+        self.text.tag_config("ex_mark", font=_ui.F_ASM, foreground=_ui.ACCENT_GREEN)
+        self.text.tag_config("ex", lmargin1=26, lmargin2=26, foreground=_ui.INK_SOFT)
+        self.text.tag_config("cn", lmargin1=26, lmargin2=26, foreground=_ui.INK_FAINT)
         # 纯中文行（前面没有英文正文可对齐）：与普通正文同边距，避免孤行中文悬空
-        self.text.tag_config("cn_flat", lmargin1=6, lmargin2=6, foreground="#6a6a6a")
-        self.text.tag_config("lbl", font=("Segoe UI", 11, "bold"), foreground="#b14500", lmargin1=26)
-        self.text.tag_config("welcome_tip", font=("Segoe UI", 14), foreground="#555555")
+        self.text.tag_config("cn_flat", lmargin1=6, lmargin2=6, foreground=_ui.INK_FAINT)
+        self.text.tag_config("lbl", font=_ui.F_POS, foreground=_ui.ACCENT_ORANGE, lmargin1=26)
+        self.text.tag_config("welcome_tip", font=_ui.F_WELCOME, foreground=_ui.INK_MUTED)
         self.text.configure(spacing1=2, spacing3=8)
 
         # 底部栏三段并存（拍板：状态栏互不覆盖）：
         # status=词库/词条/生词统计；msg=截图识别等瞬时消息；hint=全局热键提示
-        self.status = ttk.Label(bottom, text="", foreground="#555555")
+        self.status = ttk.Label(bottom, text="", foreground=_ui.INK_MUTED)
         self.status.pack(side="left")
-        self.msg = ttk.Label(bottom, text="", foreground="#555555")
+        self.msg = ttk.Label(bottom, text="", foreground=_ui.INK_MUTED)
         self.msg.pack(side="left", padx=(14, 0))
         ttk.Button(bottom, text="历史", command=self._open_history).pack(side="right")
         ttk.Button(bottom, text="日志", command=self._open_log_settings).pack(side="right", padx=(8, 0))
         ttk.Button(bottom, text="快捷键", command=self._open_hotkey_cfg).pack(side="right", padx=8)
         ttk.Button(bottom, text="我的单词", command=self._open_mywords).pack(side="right")
         ttk.Button(bottom, text="词库管理", command=self._open_dictmgr).pack(side="right", padx=8)
-        self.hint = ttk.Label(bottom, text="", foreground="#1a5fb4")
+        self.hint = ttk.Label(bottom, text="", foreground=_ui.ACCENT)
         self.hint.pack(side="right", padx=(0, 12))
         # 📌 固定主窗：置顶钉住（GoldenDict 图钉语义），方便划词/截图时对照结果；
         # pack 在 hint 之后=排最左；窄窗时文案切短「📌」（_sync_hint_visibility）
@@ -623,7 +624,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         win.transient(self.root)
         # 与另外三个副窗统一用 ttk 控件
         ttk.Label(win, text="点「修改」后直接按下新组合键\n（需含 Ctrl/Alt/Win 修饰键，或为 F1-F24）",
-                  foreground="#666666", justify="left", padding=(0, 8)
+                  foreground=_ui.INK_FAINT, justify="left", padding=(0, 8)
                   ).pack(anchor="w", padx=14, pady=(12, 4))
         rows: dict[str, tuple] = {}
         for action in hkmod.ACTION_NAMES:
@@ -653,7 +654,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self._save_hk_config()
         self._apply_hotkeys()
         for action, (lbl, _btn) in rows.items():
-            lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
+            lbl.configure(text=self._hk_config.get(action, "—"), foreground=_ui.INK_SOFT)
         self._update_hotkey_hint()
         _ = win
 
@@ -669,7 +670,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
           捕获结束（应用新键 / Esc / 关窗）统一经 `_apply_hotkeys` 恢复。
         """
         self._hk_editing = action
-        lbl.configure(text="按下新组合键…", foreground="#b14500")
+        lbl.configure(text="按下新组合键…", foreground=_ui.ACCENT_ORANGE)
         # 注销全局热键：捕获的按键才可能到达本窗口，也不会误触截图/划词
         try:
             if self.hotkeys is not None:
@@ -696,7 +697,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                             "Shift_L", "Shift_R", "Meta_L", "Meta_R"):
                 return "break"
             if e.keysym == "Escape":
-                lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
+                lbl.configure(text=self._hk_config.get(action, "—"), foreground=_ui.INK_SOFT)
                 finish()
                 return "break"
             # 从事件还原组合键：state 位 Windows Tk 掩码 Shift=0x1 Control=0x4，
@@ -717,7 +718,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                 hkmod.parse_combo(spec)
             except hkmod.HotkeyError as ex:
                 messagebox.showwarning("无效热键", str(ex), parent=win)
-                lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
+                lbl.configure(text=self._hk_config.get(action, "—"), foreground=_ui.INK_SOFT)
                 finish()
                 return "break"
             # 两个动作不能共用同一组合键
@@ -726,7 +727,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                 messagebox.showwarning("热键冲突",
                                        f"{spec} 已被「{hkmod.ACTION_NAMES[other[0]]}」使用",
                                        parent=win)
-                lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
+                lbl.configure(text=self._hk_config.get(action, "—"), foreground=_ui.INK_SOFT)
                 finish()
                 return "break"
             self._apply_new_hotkey(action, spec, lbl, old=self._hk_config.get(action),
@@ -737,7 +738,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
 
         def on_close(_e):
             if self._hk_editing == action:
-                lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
+                lbl.configure(text=self._hk_config.get(action, "—"), foreground=_ui.INK_SOFT)
                 finish()
             return None
 
@@ -762,7 +763,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                 self._hk_config[action] = old
             self._save_hk_config()
             self._apply_hotkeys()
-        lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
+        lbl.configure(text=self._hk_config.get(action, "—"), foreground=_ui.INK_SOFT)
         if finish is not None:
             finish()
         else:
@@ -785,11 +786,11 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         if self.hotkeys is not None and self.hotkeys.available:
             self.hint.config(
                 text=hkmod.status_hint(hkmod.build_bindings(self._hk_config)) + "　",
-                foreground="#1a5fb4")
+                foreground=_ui.ACCENT)
         else:
             self.hint.config(
                 text=hkmod.status_hint(hkmod.build_bindings(self._hk_config)) + "　",
-                foreground="#555555")
+                foreground=_ui.INK_MUTED)
 
     def _toggle_pin(self):
         """📌 固定/取消固定主窗：置顶（topmost）钉在当前位置，不被其他窗口
@@ -810,7 +811,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             except tk.TclError:
                 pass
         self.msg.config(text="主窗已固定置顶" if pinned else "主窗已取消固定",
-                        foreground="#555555")
+                        foreground=_ui.INK_MUTED)
 
     def _sync_hint_visibility(self, *_):
         """<=560 窄窗隐藏热键提示、宽窗恢复；同时切换统计文案长度，
@@ -1177,7 +1178,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             self.tip_win.wm_overrideredirect(True)
             self.tip_list = tk.Listbox(
                 self.tip_win, font=("Segoe UI", 12), activestyle="none",
-                bg="#ffffff", fg="#1a1a1a", relief="solid", bd=1,
+                bg=_ui.BG_WHITE, fg=_ui.INK, relief="solid", bd=1,
                 highlightthickness=0, exportselection=False,
             )
             self.tip_list.pack(fill="both", expand=True)
@@ -1430,7 +1431,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
 
     def _render_back_link(self):
         """详情页顶部的返回链接：回退到点词前的整句查询。"""
-        self.text.tag_config("back_sent", foreground="#1a5fb4",
+        self.text.tag_config("back_sent", foreground=_ui.ACCENT,
                              font=("Segoe UI", 10, "underline"))
         self.text.insert("end", "← 返回整句", "back_sent")
         self.text.tag_bind("back_sent", "<Button-1>",
@@ -1510,9 +1511,9 @@ def main():
     from minidict import hotkeys as hkmod
     hint = hkmod.status_hint(hkmod.build_bindings(app._hk_config))
     if app.hotkeys is not None and app.hotkeys.available:
-        app.hint.config(text=hint + "　", foreground="#1a5fb4")
+        app.hint.config(text=hint + "　", foreground=_ui.ACCENT)
     else:
-        app.hint.config(text=hint + "　", foreground="#555555")
+        app.hint.config(text=hint + "　", foreground=_ui.INK_MUTED)
     # 空闲预加载默认方向（en>zh）模型：后台线程付掉首次查句的加载成本；
     # 失败/无模型静默，不影响零依赖核心。只预载一个方向——
     # 两方向都常驻会多一份模型内存（zh>en 仍在首次使用时懒加载）。

@@ -8,6 +8,7 @@ import shutil
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
+from minidict import ui as _ui
 from minidict import ROOT
 
 
@@ -34,10 +35,10 @@ class SubwindowMixin:
             words = list(self.mywords.all())
             if not words:
                 ttk.Label(body, text="还没有收藏的单词\n\n查到词后点「☆ 加入我的单词」收藏",
-                          foreground="#888888", padding=12, justify="center"
+                          foreground=_ui.INK_GRAY, padding=12, justify="center"
                           ).pack(fill="both", expand=True)
                 return
-            lb = tk.Listbox(body, font=("Segoe UI", 13), activestyle="dotbox")
+            lb = tk.Listbox(body, font=(_ui.FONT_FAMILY, 13), activestyle="dotbox")
             lb.pack(fill="both", expand=True, side="left")
             sb = ttk.Scrollbar(body, command=lb.yview)
             sb.pack(fill="y", side="right")
@@ -103,7 +104,7 @@ class SubwindowMixin:
             if not self.dicts:
                 # 空态：没有任何已导入词库（含内置）
                 empty = ttk.Label(frame, text="暂无已导入词库\n\n点下方「导入词库…」添加",
-                                  foreground="#888888", padding=12, justify="center")
+                                  foreground=_ui.INK_GRAY, padding=12, justify="center")
                 empty.pack(fill="both", expand=True)
                 rows.append(empty)      # 占位，rebuild 时统一销毁
                 return
@@ -179,10 +180,10 @@ class SubwindowMixin:
             count_label.configure(text=f"最近 {len(self.history)} 条（最多保留 1000 条）")
             items = self.history.recent(200)
             if not items:
-                ttk.Label(body, text="暂无查词历史", foreground="#888888",
+                ttk.Label(body, text="暂无查词历史", foreground=_ui.INK_GRAY,
                           padding=12, justify="center").pack(fill="both", expand=True)
                 return
-            lb = tk.Listbox(body, font=("Segoe UI", 12), activestyle="dotbox")
+            lb = tk.Listbox(body, font=(_ui.FONT_FAMILY, 12), activestyle="dotbox")
             lb.pack(fill="both", expand=True, side="left")
             sb = ttk.Scrollbar(body, command=lb.yview)
             sb.pack(fill="y", side="right")
@@ -239,7 +240,7 @@ class SubwindowMixin:
             "· 查询日志 queries.db —— 每次查询的词与结果统计\n"
             "· 划词日志 logs/select —— 剪贴板文本预览、取词过程\n"
             "· 截图日志 logs/snip —— OCR 识别文本、选区截图（保留 20 张）"
-        ), wraplength=480, justify="left", foreground="#555555").pack(anchor="w")
+        ), wraplength=480, justify="left", foreground=_ui.INK_MUTED).pack(anchor="w")
 
         var_detail = tk.BooleanVar(value=bool(self._settings.get("detail_logs", True)))
         ttk.Checkbutton(
@@ -250,7 +251,7 @@ class SubwindowMixin:
         # command 回调在变量翻转后触发，从 var 读当前值写回设置
         self._detail_log_var = var_detail
 
-        qcount = ttk.Label(body, text="", foreground="#555555")
+        qcount = ttk.Label(body, text="", foreground=_ui.INK_MUTED)
         qcount.pack(anchor="w", pady=(16, 4))
 
         def refresh_count():

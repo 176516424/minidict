@@ -12,6 +12,7 @@ from tkinter import ttk
 
 from PIL import Image, ImageTk
 
+from minidict import ui as _ui
 from minidict.dictlib import HAS_CJK
 
 # 截图整句模式：虚词淡化（不作为自动主查询，但仍可点击查词）
@@ -38,7 +39,7 @@ class SnipMixin:
         if getattr(self, "_snip_inflight", 0) > 0:
             sniplog.log("capture_ignored", reason="ocr in flight",
                         inflight=self._snip_inflight)
-            self.msg.config(text="正在识别，请稍候…", foreground="#b14500")
+            self.msg.config(text="正在识别，请稍候…", foreground=_ui.ACCENT_ORANGE)
             return
         # 先占住 in-flight 再 withdraw：期间 update()/事件循环处理 pending 的 F4 也不会重入
         self._snip_inflight = 1
@@ -56,9 +57,9 @@ class SnipMixin:
             self._restore_after_snip()
             self.msg.config(
                 text="OCR 运行库不可用：需 Windows Python 3.11–3.13，或 pip install rapidocr-onnxruntime pillow",
-                foreground="#c01c28")
+                foreground=_ui.DANGER)
             return
-        self.msg.config(text="拖拽框选要识别的区域，Esc 取消", foreground="#b14500")
+        self.msg.config(text="拖拽框选要识别的区域，Esc 取消", foreground=_ui.ACCENT_ORANGE)
         # 先拍全屏快照：遮罩显示"冻结的屏幕"而非黑底（对标主流截图工具）
         try:
             self._snip_screen_img = ocrmod.grab_screen(None)
@@ -72,7 +73,7 @@ class SnipMixin:
             sniplog.end("snapshot fail")
             self._snip_inflight = 0
             self._restore_after_snip()
-            self.msg.config(text="全屏快照失败，请重试", foreground="#c01c28")
+            self.msg.config(text="全屏快照失败，请重试", foreground=_ui.DANGER)
             return
         self._snip_overlay()
 
@@ -136,7 +137,7 @@ class SnipMixin:
         cv.create_rectangle(vw // 2 - 230, 24, vw // 2 + 230, 58,
                             fill="#000000", outline="", stipple="gray50")
         cv.create_text(vw // 2, 41, text="拖拽框选要识别的区域（Esc 取消）",
-                       fill="#ffffff", font=("Segoe UI", 14))
+                       fill=_ui.BG_WHITE, font=(_ui.FONT_FAMILY, 14))
         ov.lift()
         ov.focus_force()
         ov.grab_set()
@@ -189,7 +190,7 @@ class SnipMixin:
             self._snip_inflight = 0
             sniplog.end("cancelled")
             self._restore_after_snip()
-            self.msg.config(text="", foreground="#555555")
+            self.msg.config(text="", foreground=_ui.INK_MUTED)
         # bind_all：无论焦点在哪（含遮罩外的窗口），Esc 都能取消遮罩
         self.root.bind_all("<Escape>", _cancel, add="+")
         ov.bind("<Escape>", _cancel)
@@ -203,7 +204,7 @@ class SnipMixin:
         self._snip_screen_img = None
         self._snip_inflight = 0
         self._restore_after_snip()
-        self.msg.config(text="", foreground="#555555")
+        self.msg.config(text="", foreground=_ui.INK_MUTED)
 
     def _snip_ocr(self, bbox, img=None):
         """异步入口（签名不变，遮罩层 finish 回调依赖它）。
@@ -224,7 +225,7 @@ class SnipMixin:
                     busy.attributes("-topmost", True)
                 except Exception:
                     pass
-                tk.Label(busy, text="正在识别…", bg="#ffffff", fg="#555555",
+                tk.Label(busy, text="正在识别…", bg=_ui.BG_WHITE, fg=_ui.INK_MUTED,
                          font=("Segoe UI", 12), padx=14, pady=8,
                          relief="solid", bd=1).pack()
                 busy.wm_geometry(f"+{(bbox[0] + bbox[2]) // 2 - 55}"
@@ -283,12 +284,12 @@ class SnipMixin:
         if err is not None:
             sniplog.end("ocr error")
             self._restore_after_snip()
-            self.msg.config(text=f"识别失败：{err}", foreground="#c01c28")
+            self.msg.config(text=f"识别失败：{err}", foreground=_ui.DANGER)
             return
         if not text:
             sniplog.end("no text")
             self._restore_after_snip()
-            self.msg.config(text="未识别出文字", foreground="#c01c28")
+            self.msg.config(text="未识别出文字", foreground=_ui.DANGER)
             return
         # 英文整句（≥3 词）走句子模式：词组优先 + 逐词可点；单词/短语直查首词
         tokens = re.findall(r"[A-Za-z][A-Za-z'-]*", text)
@@ -318,7 +319,7 @@ class SnipMixin:
         if mode == "sentence":
             sniplog.end("sentence view")
             self._restore_after_snip()
-            self.msg.config(text=f"识别到句子：{text[:40]}", foreground="#555555")
+            self.msg.config(text=f"识别到句子：{text[:40]}", foreground=_ui.INK_MUTED)
             self._qlog_source = "snip"
             self._show_sentence(text, tokens)
             self._snip_popup(bbox, text, tokens)
@@ -326,9 +327,9 @@ class SnipMixin:
         if not query:
             sniplog.end("no token")
             self._restore_after_snip()
-            self.msg.config(text=f"识别到：{text[:40]}", foreground="#555555")
+            self.msg.config(text=f"识别到：{text[:40]}", foreground=_ui.INK_MUTED)
             return
-        self.msg.config(text=f"识别到：{text[:40]}", foreground="#555555")
+        self.msg.config(text=f"识别到：{text[:40]}", foreground=_ui.INK_MUTED)
         # 输入框完整回填识别原文；查询对象仍是首词（单词/短语模式）
         self.var.set(text)
         self._qlog_source = "snip"
@@ -379,48 +380,48 @@ class SnipMixin:
 
         pop = tk.Toplevel(self.root)
         pop.wm_overrideredirect(True)
-        pop.configure(background="#ffffff")
+        pop.configure(background=_ui.BG_WHITE)
         try:
             pop.attributes("-topmost", True)
         except Exception:
             pass
-        frm = tk.Frame(pop, bg="#ffffff", padx=10, pady=8)
+        frm = tk.Frame(pop, bg=_ui.BG_WHITE, padx=10, pady=8)
         frm.pack(fill="both", expand=True)
 
         # 顶部：识别原文 + 复制按钮
-        head = tk.Frame(frm, bg="#ffffff")
+        head = tk.Frame(frm, bg=_ui.BG_WHITE)
         head.pack(fill="x")
-        tk.Label(head, text="📷 ", bg="#ffffff").pack(side="left")
+        tk.Label(head, text="📷 ", bg=_ui.BG_WHITE).pack(side="left")
         raw = text if len(text) <= 48 else text[:48] + "…"
-        tk.Label(head, text=raw, bg="#ffffff", fg="#333333",
+        tk.Label(head, text=raw, bg=_ui.BG_WHITE, fg=_ui.INK_SOFT,
                  font=("Segoe UI", 11, "bold"), wraplength=380, justify="left"
                  ).pack(side="left", fill="x", expand=True)
 
         def copy_text():
             self.root.clipboard_clear()
             self.root.clipboard_append(text)
-            copy_btn.configure(text="✓ 已复制", foreground="#26a269")
+            copy_btn.configure(text="✓ 已复制", foreground=_ui.ACCENT_GREEN)
             pop.after(1200, lambda: (copy_btn.configure(text="复制原文",
-                                                     foreground="#1a5fb4"), None))
+                                                     foreground=_ui.ACCENT), None))
 
         copy_btn = tk.Button(head, text="复制原文", command=copy_text,
-                             relief="flat", bg="#eef3fb", fg="#1a5fb4",
+                             relief="flat", bg=_ui.SEL_BLUE, fg=_ui.ACCENT,
                              font=("Segoe UI", 9), cursor="hand2")
         copy_btn.pack(side="right", padx=(6, 0))
 
         # 逐词释义
         for w, zh in rows[:6]:
-            line = tk.Frame(frm, bg="#ffffff")
+            line = tk.Frame(frm, bg=_ui.BG_WHITE)
             line.pack(fill="x", pady=(5, 0))
-            tk.Label(line, text=w, bg="#ffffff", fg="#1a5fb4",
+            tk.Label(line, text=w, bg=_ui.BG_WHITE, fg=_ui.ACCENT,
                      font=("Segoe UI", 13, "bold")).pack(side="left")
-            tk.Label(line, text=zh, bg="#ffffff", fg="#444444",
+            tk.Label(line, text=zh, bg=_ui.BG_WHITE, fg="#444444",
                      font=("Microsoft YaHei", 11), wraplength=340,
                      justify="left", anchor="w").pack(side="left", fill="x",
                                                       expand=True, padx=(8, 0))
 
         # 底部操作
-        foot = tk.Frame(frm, bg="#ffffff")
+        foot = tk.Frame(frm, bg=_ui.BG_WHITE)
         foot.pack(fill="x", pady=(8, 0))
 
         def open_main():
@@ -430,9 +431,9 @@ class SnipMixin:
             self._do_search()
 
         tk.Button(foot, text="主窗查看完整释义", command=open_main, relief="flat",
-                  bg="#eef3fb", fg="#1a5fb4", font=("Segoe UI", 9),
+                  bg=_ui.SEL_BLUE, fg=_ui.ACCENT, font=(_ui.FONT_FAMILY, 9),
                   cursor="hand2").pack(side="left")
-        tk.Label(foot, text="Esc 关闭", bg="#ffffff", fg="#999999",
+        tk.Label(foot, text="Esc 关闭", bg=_ui.BG_WHITE, fg="#999999",
                  font=("Segoe UI", 9)).pack(side="right")
 
         # 定位：框选区域下方；放不下则上方；按选区所在屏幕钳制在屏内

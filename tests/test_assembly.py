@@ -61,6 +61,10 @@ try:
     mini = load_csv(FIXTURE)
     a.dicts = [mini]
     a._metas = [{"enabled": True}]
+    # 历史断言自洽：清空内存历史（不落盘，退出守卫还原真实文件）。
+    # 否则真实 history.json 尾条恰为测试词（如基线工具查过 please on hold）
+    # 时，History.add 的「连续重复不记」去重会让条数断言差 1，间歇失败。
+    a.history._items = []
 
     print("== 欢迎页热键提示动态生成 ==")
     tip = a._welcome_tip()

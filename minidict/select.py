@@ -29,6 +29,7 @@ import sys
 import threading
 import tkinter as tk
 
+from minidict import ui as _ui
 from minidict import sellog
 from minidict.dictlib import HAS_CJK
 
@@ -217,7 +218,7 @@ class SelectMixin:
         特例：MiniDict 自己在前台时没有选中文本可取，退化为唤起主窗
         （对标 Ctrl+Alt+M 语义，避免报「未取到」误导用户）。"""
         if getattr(self, "_select_inflight", 0) > 0:
-            self.msg.config(text="正在划词，请稍候…", foreground="#b14500")
+            self.msg.config(text="正在划词，请稍候…", foreground=_ui.ACCENT_ORANGE)
             return
         fg = foreground_title()
         if fg and fg.strip() == str(self.root.title()).strip():
@@ -226,7 +227,7 @@ class SelectMixin:
             sellog.end("own-window")
             self._show_main()
             self.msg.config(text="已在 MiniDict 前台：到其他程序选中文字再按划词键",
-                            foreground="#555555")
+                            foreground=_ui.INK_MUTED)
             return
         self._select_inflight = 1
         # 记录原剪贴板文本与序列号（只记文本；非文本内容不触碰、不破坏）
@@ -321,7 +322,7 @@ class SelectMixin:
         mode, query = classify(text)
         shown = text if len(text) <= 40 else text[:40] + "…"
         # 直接写状态栏（不走 _select_show：主窗保持后台，由气泡承载展示）
-        self.msg.config(text=f"划词：{shown}", foreground="#555555")
+        self.msg.config(text=f"划词：{shown}", foreground=_ui.INK_MUTED)
         self._qlog_source = "select"
         if mode == "sentence":
             tokens = [t for t in re.split(r"\s+", text) if t]
@@ -382,17 +383,17 @@ class SelectMixin:
         self._sel_popup_word = word
         self._sel_popup_query = query
         win.wm_overrideredirect(True)
-        win.configure(bg="#8a8a8a")           # 1px 边框效果
+        win.configure(bg=_ui.BG_POP_BORDER)           # 1px 边框效果
         inner = tk.Frame(win, bg="white")
         inner.pack(fill="both", expand=True, padx=1, pady=1)
-        txt = tk.Text(inner, font=("Segoe UI", 11), bg="white", fg="#1a1a1a",
+        txt = tk.Text(inner, font=_ui.F_POP_TEXT, bg=_ui.BG_WHITE, fg=_ui.INK,
                       relief="flat", bd=0, highlightthickness=0, wrap="word",
                       padx=10, pady=6, cursor="arrow", width=46, height=3)
         txt.pack(fill="both", expand=True)
         self._sel_popup_text = txt
 
         txt.insert("end", word + "\n", "hw")
-        txt.tag_config("hw", font=("Segoe UI", 13, "bold"), foreground="#1a3c6e")
+        txt.tag_config("hw", font=_ui.F_POP_HEAD, foreground=_ui.ACCENT_DEEP)
         import time as _t
         _t0 = _t.perf_counter()
         results = self._popup_lookup(word)
@@ -421,23 +422,23 @@ class SelectMixin:
             else:
                 txt.insert("end", f"「{name}」\n", "dict")
                 txt.insert("end", body[:360] + ("\n…" if len(body) > 360 else "\n"), "def")
-        txt.tag_config("dict", foreground="#555555",
+        txt.tag_config("dict", foreground=_ui.INK_MUTED,
                        font=("Segoe UI", 9))
         txt.tag_config("def", font=("Segoe UI", 11))
-        txt.tag_config("word", foreground="#1a3c6e",
+        txt.tag_config("word", foreground=_ui.ACCENT_DEEP,
                        font=("Segoe UI", 11, "underline"))
         txt.config(state="disabled")
 
-        bar = tk.Frame(inner, bg="#f0f0f0")
+        bar = tk.Frame(inner, bg=_ui.BG_PANEL)
         bar.pack(fill="x", side="bottom")
         # 🔊 直接朗读气泡词（不能走主窗 _speak——气泡不回填主窗，
         # current_word 是空/旧值，会静音）
-        tk.Button(bar, text="🔊 发音", bd=0, bg="#f0f0f0", relief="flat",
+        tk.Button(bar, text="🔊 发音", bd=0, bg=_ui.BG_PANEL, relief="flat",
                   font=("Segoe UI", 9), command=lambda: self._popup_speak(word)
                   ).pack(side="left")
-        tk.Button(bar, text="⤢ 主窗完整结果", bd=0, bg="#f0f0f0", relief="flat",
+        tk.Button(bar, text="⤢ 主窗完整结果", bd=0, bg=_ui.BG_PANEL, relief="flat",
                   font=("Segoe UI", 9), command=self._popup_to_main).pack(side="left")
-        tk.Button(bar, text="✕", bd=0, bg="#f0f0f0", relief="flat",
+        tk.Button(bar, text="✕", bd=0, bg=_ui.BG_PANEL, relief="flat",
                   font=("Segoe UI", 9), command=lambda: self._popup_close()).pack(side="right")
 
         # 行数自适应：3–12 行封顶
@@ -550,7 +551,7 @@ class SelectMixin:
 
     def _select_show(self, text: str, ok: bool):
         """状态栏反馈；主窗隐藏时也提亮，保证用户能看到结果或错误。"""
-        self.msg.config(text=text, foreground="#555555" if ok else "#c01c28")
+        self.msg.config(text=text, foreground=_ui.status_color(ok))
         try:
             if self.root.state() == "withdrawn":
                 self.root.deiconify()
