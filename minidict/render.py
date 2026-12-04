@@ -230,6 +230,9 @@ class RenderMixin:
             self._rich_frames = []
         if dname:
             self.text.insert("end", f"〔{dname}〕\n", "dict")
+        # 渲染前资源体检：数据包里不存在的图就地降级（发音图标→♪，
+        # 缺失插图删除），避免 Tkhtml 把 alt 里的资源路径当正文显示
+        html = richweb.preprocess_html(html, resolver)
         frame = richweb.create(self.text, resolver=resolver,
                                on_sound=_on_sound, on_lookup=_goto)
         self._rich_frames.append(frame)

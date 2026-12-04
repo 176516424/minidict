@@ -170,5 +170,36 @@ test_full_coverage()
 test_cache_hit()
 test_corrupt_cache()
 
+print("== MDX resource：CSS 磁盘回退 ==")
+# 词条 HTML 的 <link href="O8C.css"> 名字与 MDD 内样式表（OCD.css）常不一致，
+# 只查 MDD 会让整套词典 CSS 落空、版式塌成一段（实测 O8C 踩坑）
+rd = object.__new__(MdxDict)
+rd._mdd = None
+rd.css = "body{color:#333}"
+check("css 请求回退磁盘挂载样式", rd.resource("O8C.css"), b"body{color:#333}")
+check("css 回退路径前缀/大小写不敏感", rd.resource("/O8C.CSS"), b"body{color:#333}")
+check("非 css 请求未命中返回 None", rd.resource("thumb/apple.jpg"), None)
+check("空 key 返回 None", rd.resource(""), None)
+
+
+class _MddHit:
+    def resource(self, key):
+        return b"MDD" if key.lower().endswith(".css") else None
+
+
+class _MddMiss:
+    def resource(self, key):
+        return None
+
+
+rd2 = object.__new__(MdxDict)
+rd2._mdd = _MddHit()
+rd2.css = "disk"
+check("MDD 命中优先于磁盘 css", rd2.resource("OCD.css"), b"MDD")
+rd3 = object.__new__(MdxDict)
+rd3._mdd = _MddMiss()
+rd3.css = "disk"
+check("MDD 未命中回退磁盘 css", rd3.resource("O8C.css"), b"disk")
+
 print(f"\n结果：{PASS} 通过, {FAIL} 失败")
 sys.exit(1 if FAIL else 0)

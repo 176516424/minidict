@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 _BASE_URL = "http://minidict.local/"
 
@@ -125,3 +126,43 @@ def dispatch_link(url: str, on_sound, on_lookup) -> None:
 def load_html(frame, html: str) -> None:
     """装载词条 HTML（base_url 指向词典资源 host，相对 URL 走 request_func）。"""
     frame.load_html(html, base_url=_BASE_URL)
+
+
+# ---------- 渲染前资源体检 ----------
+
+_IMG_RE = re.compile(r"<img\b[^>]*>", re.I)
+_IMG_SRC_RE = re.compile(r"""src\s*=\s*["']([^"']+)["']""", re.I)
+# 发音图标特征（uk_pron.png / us_pron.png / class="fayin"）：缺失时降级为
+# 可点击的 ♪ 文本（外层 <a href="sound://..."> 保留，点 ♪ 仍能发音）
+_PRON_HINT_RE = re.compile(r"(?:uk|us)_pron|fayin", re.I)
+
+
+def preprocess_html(html: str, resolver) -> str:
+    """Tkhtml 渲染前的 img 体检：资源包里不存在的图片就地降级。
+
+    Tkhtml 对加载失败的 img 会把 alt 属性（常是 /thumb/apple.jpg 这类
+    资源路径）当正文显示，观感极差。这里在装载前逐 img 试探 resolver：
+    - 命中 → 原样保留；
+    - 未命中且是发音图标（uk_pron/us_pron/fayin）→ 替换为 ♪ 文本
+      （外层 <a> 不动，点击仍走 sound:// 播放）；
+    - 未命中的其他图（词条插图等）→ 整个 img 删除（数据包里没有的图，
+      显示路径文字或破图标都无意义）。
+    """
+    def _sub(m: re.Match) -> str:
+        tag = m.group(0)
+        sm = _IMG_SRC_RE.search(tag)
+        if not sm:
+            return tag
+        data = None
+        if resolver is not None:
+            try:
+                data = resolver(sm.group(1))
+            except Exception:
+                data = None
+        if data:
+            return tag
+        if _PRON_HINT_RE.search(tag):
+            return "♪"
+        return ""
+
+    return _IMG_RE.sub(_sub, html)

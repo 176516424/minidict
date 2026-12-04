@@ -160,5 +160,38 @@ check_true("自研回退也产出内容", "god·dam" in R.text.get("1.0", "end")
 _rw.available = _real_avail
 
 root2.destroy()
+
+print("== preprocess_html：缺失图片渲染前降级 ==")
+def _res(path):
+    low = path.lower().lstrip("/")
+    return b"PNG" if low == "uk_pron.png" else None
+
+_html = ('<a href="sound://uk/apple__gb_1.spx">'
+         '<img src="uk_pron.png" class="fayin"/></a>'
+         '<a href="sound://us/apple__us_1.spx">'
+         '<img src="us_pron.png" class="fayin"/></a>'
+         '<img src="/thumb/apple.jpg" alt="/thumb/apple.jpg" '
+         'width="720" height="540"/>')
+out = richweb.preprocess_html(_html, _res)
+check_true("命中的发音图标原样保留", 'src="uk_pron.png"' in out)
+check("缺失发音图标降级为 ♪（外层 <a> 保留可点发音）", out.count("♪"), 1)
+check_true("缺失插图的 img 整体删除", "<img" not in out.split("uk_pron.png", 1)[1])
+check_true("alt 里的资源路径不再当正文显示", "thumb/apple.jpg" not in out)
+check("缺失发音图标的外层 sound:// 链接保留", out.count("sound://"), 2)
+
+
+def _boom(path):
+    raise RuntimeError("resolver boom")
+
+
+check("resolver 抛异常按缺失处理",
+      richweb.preprocess_html('<img src="x.png" class="fayin"/>', _boom), "♪")
+check("无 resolver：全部 img 降级/删除",
+      richweb.preprocess_html(_html, None).count("♪"), 2)
+check("无 src 的 img 原样保留",
+      richweb.preprocess_html('<img class="weird"/>', None), '<img class="weird"/>')
+check("无 img 的 HTML 原样返回",
+      richweb.preprocess_html("<p>plain</p>", None), "<p>plain</p>")
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

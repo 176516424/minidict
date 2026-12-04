@@ -5,6 +5,19 @@
 
 ## v0.3.0 — 2026-12-03 — 稳定性与性能专项
 
+### 修复（2026-12-04 补）
+- **Oxford MDX 词条 CSS 落空、版式塌成一段**：词条 HTML 的
+  `<link href="O8C.css">` 与 MDD 内样式表（OCD.css）名字不一致，资源查找
+  只查 MDD 使整套词典 CSS 404，Oxford 版式（词头大字/义项缩进/色块分栏）
+  全部丢失（实测 O8C 踩坑）。`MdxDict.resource` 对 .css 请求回退磁盘挂载的
+  主样式表，MDD 命中仍优先。
+- **Tkhtml 把缺失图片的 alt 资源路径当正文显示**（如一行 `/thumb/apple.jpg`）：
+  Tkhtml 装载前新增资源体检 `richweb.preprocess_html`——MDD 里存在的图原样
+  保留；缺失的发音图标（uk_pron/us_pron/fayin）降级为可点击的 ♪（外层
+  `<a href="sound://...">` 保留，点 ♪ 仍能发音）；缺失的词条插图整体删除。
+  注意：图片能否显示取决于资源包本身是否包含该文件（实测 O8C.mdd 仅 14 个
+  资源，词条插图与发音图标均不在包内，换完整版资源包才有图）。
+
 ### 新增
 - **划词查词**（默认 Ctrl+Alt+D，可改绑）：在任意程序里选中文字按快捷键即查，
   主窗自动提亮到前台。零依赖实现——ctypes `SendInput` 模拟 Ctrl+C 让目标程序

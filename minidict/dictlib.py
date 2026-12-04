@@ -508,10 +508,22 @@ class MdxDict(DictBase):
     def resource(self, key: str) -> bytes | None:
         """按 HTML 引用取 MDD 资源字节（图片/音频）。大小写与路径分隔符
         不敏感（MDX 各家写法不一：/a.png、\\a.png、/Oxford8/img/a.png）。
-        无 MDD 或未命中返回 None（渲染层显示占位）。"""
-        if self._mdd is None or not key:
+        MDD 未命中时对 .css 请求回退磁盘挂载的主样式表：词条 HTML 的
+        <link href="O8C.css"> 与 MDD 内样式表（OCD.css 等）名字常不一致，
+        只查 MDD 会让整套词典 CSS 落空、版式塌成一段（实测 O8C 踩坑）。
+        无 MDD 且无 CSS 命中返回 None（渲染层显示占位）。"""
+        if not key:
             return None
-        return self._mdd.resource(key)
+        if self._mdd is not None:
+            try:
+                data = self._mdd.resource(key)
+            except Exception:
+                data = None
+            if data:
+                return data
+        if key.lower().endswith(".css") and self.css:
+            return self.css.encode("utf-8")
+        return None
 
     # ----- 头部 -----
     def _parse_header(self):
