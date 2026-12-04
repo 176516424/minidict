@@ -181,9 +181,20 @@ class SelectMixin:
 
     def _select_grab(self):
         """入口：模拟 Ctrl+C 抓取前台程序选中的文字，回填查词。
-        主窗不隐藏（划词时 MiniDict 本来就在后台）；重入保护同 snip。"""
+        主窗不隐藏（划词时 MiniDict 本来就在后台）；重入保护同 snip。
+        特例：MiniDict 自己在前台时没有选中文本可取，退化为唤起主窗
+        （对标 Ctrl+Alt+M 语义，避免报「未取到」误导用户）。"""
         if getattr(self, "_select_inflight", 0) > 0:
             self.msg.config(text="正在划词，请稍候…", foreground="#b14500")
+            return
+        fg = foreground_title()
+        if fg and fg.strip() == str(self.root.title()).strip():
+            sellog.begin()
+            sellog.log("grab", own_window=True, fg=fg)
+            sellog.end("own-window")
+            self._show_main()
+            self.msg.config(text="已在 MiniDict 前台：到其他程序选中文字再按划词键",
+                            foreground="#555555")
             return
         self._select_inflight = 1
         # 记录原剪贴板文本与序列号（只记文本；非文本内容不触碰、不破坏）

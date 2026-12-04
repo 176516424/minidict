@@ -172,8 +172,9 @@ if has_gui:
     # 4h. 修饰键按住时延迟发送（真实链路主因回归：Ctrl+Alt+D 松键前发 Ctrl+C
     #     会被目标程序当成 Ctrl+Alt+C / Alt+C 吞掉）
     sent = []
-    _real_mods, _real_send = selmod.mods_held, selmod.send_ctrl_c
+    _real_mods, _real_send, _real_fg = selmod.mods_held, selmod.send_ctrl_c, selmod.foreground_title
     selmod.mods_held = lambda: True
+    selmod.foreground_title = lambda: "Notepad"   # 桩：前台不是 MiniDict 自己
     selmod.send_ctrl_c = lambda: sent.append(1) or False   # 桩：不真发键
     app._select_inflight = 0
     app._select_grab()
@@ -194,6 +195,7 @@ if has_gui:
     check_true("等待超时兜底发送", len(sent) == 1)
     check_true("兜底后重入复位", app._select_inflight == 0)
     selmod.mods_held, selmod.send_ctrl_c = _real_mods, _real_send
+    selmod.foreground_title = _real_fg
 
     # 4j. 同文本重新复制：文本对比无法区分，靠剪贴板序列号判定
     seq_old = selmod.clipboard_seq()
@@ -220,6 +222,20 @@ if has_gui:
     got = pump(6.0, lambda: "未取到" in app.msg.cget("text"))
     check_true("同文本无序列号变化仍超时", "未取到" in app.msg.cget("text"))
     check_true("超时路径重入复位", app._select_inflight == 0)
+
+    # 4l. 主窗已在前台按划词键：不模拟 Ctrl+C，退化为唤起主窗
+    shown, sent2 = [], []
+    _real_show, _real_fg = app._show_main, selmod.foreground_title
+    selmod.send_ctrl_c = lambda: sent2.append(1) or False
+    app._show_main = lambda: shown.append(1)
+    selmod.foreground_title = lambda: root.title()
+    app._select_inflight = 0
+    app._select_grab()
+    check("主窗前台时直接唤起主窗", shown, [1])
+    check_true("主窗前台不模拟复制", len(sent2) == 0)
+    check_true("主窗前台路径重入复位", app._select_inflight == 0)
+    check_true("主窗前台提示引导文案", "前台" in app.msg.cget("text"))
+    app._show_main, selmod.foreground_title = _real_show, _real_fg
 
     root.destroy()
 
