@@ -538,11 +538,13 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self.root.bind("<Configure>", self._sync_hint_visibility)
         self._sync_hint_visibility()
         self._refresh_status()
-        self._show_welcome()
 
         # ---------- 快捷键（应用内 + 全局，借鉴欧路 HotkeyEngine） ----------
+        # 必须先于 _show_welcome()：欢迎页热键提示从 _hk_config 动态生成，
+        # 若顺序颠倒，首屏永远显示默认键位（用户改键后首屏不对）
         self.hotkeys = None
         self._setup_hotkeys()
+        self._show_welcome()
 
     def _setup_hotkeys(self):
         """应用内快捷键（全平台）+ 全局热键（Windows，零依赖 ctypes）。
@@ -765,6 +767,17 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             finish()
         else:
             self._update_hotkey_hint()
+
+    def _welcome_tip(self) -> str:
+        """欢迎页快捷键提示：从 hotkeys.json 当前配置动态生成，
+        不再硬编码（此前写死 F4/Ctrl+O，与默认 Ctrl+Alt 组键位不符，
+        用户改键后也不会跟着变）。"""
+        from minidict import hotkeys as hkmod
+        cfg = getattr(self, "_hk_config", None) or hkmod.DEFAULT_CONFIG
+        parts = [f"{cfg.get(a, '—')} {name}"
+                 for a, name in hkmod.ACTION_NAMES.items()]
+        parts.append("Ctrl+F 聚焦输入")
+        return " · ".join(parts) + "\n"
 
     def _update_hotkey_hint(self):
         """按当前配置刷新状态栏热键提示（写 hint 槽，不覆盖词库统计）。"""

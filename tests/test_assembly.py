@@ -62,6 +62,18 @@ try:
     a.dicts = [mini]
     a._metas = [{"enabled": True}]
 
+    print("== 欢迎页热键提示动态生成 ==")
+    tip = a._welcome_tip()
+    check_true("默认提示含 Ctrl+Alt+S 截图", "Ctrl+Alt+S 截图取词" in tip)
+    check_true("默认提示含 Ctrl+Alt+M 唤起", "Ctrl+Alt+M 唤起主窗" in tip)
+    check_true("默认提示含 Ctrl+Alt+D 划词", "Ctrl+Alt+D 划词查词" in tip)
+    check_true("提示含固定的 Ctrl+F", "Ctrl+F 聚焦输入" in tip)
+    check_true("过期文案 F4/Ctrl+O 不再出现",
+               "F4" not in tip and "Ctrl+O" not in tip)
+    a._hk_config["snip"] = "Ctrl+Alt+K"   # 模拟用户改键
+    check_true("改键后提示跟随新配置", "Ctrl+Alt+K 截图取词" in a._welcome_tip())
+    a._hk_config["snip"] = "Ctrl+Alt+S"
+
     print("== 组装查询 _sentence_assembly ==")
     rows = a._sentence_assembly("please on hold")
     check_true("组装出行", rows is not None and len(rows) >= 2)

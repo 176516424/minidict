@@ -287,4 +287,4 @@ class SubwindowMixin:
         self._update_star()
         self.text.delete("1.0", "end")
         self.text.insert("1.0", "输入单词，或输入中文反查英文词\n", "welcome_tip")
-        self.text.insert("end", "F4 截图取词 · Ctrl+O 唤起主窗 · Ctrl+F 聚焦输入\n", "dict")
+        self.text.insert("end", self._welcome_tip(), "dict")
