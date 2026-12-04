@@ -78,6 +78,25 @@ try:
     check_true("改键后提示跟随新配置", "Ctrl+Alt+K 截图取词" in a._welcome_tip())
     a._hk_config["snip"] = "Ctrl+Alt+S"
 
+    print("== 搜索区整理（UI-04）==")
+    # 焦点断言需要真实映射窗口（withdraw→deiconify 会把焦点重置到 toplevel，
+    # 非用户真实路径）；后续 UI-03 层序断言在映射状态下坐标也更真实
+    root.deiconify()
+    for _ in range(3):
+        root.update()
+    check_true("清空按钮初始隐藏", not a.clear_btn.winfo_manager())
+    a.var.set("apple")
+    root.update()
+    check_true("输入后清空按钮显示", a.clear_btn.winfo_manager() == "pack")
+    a._clear_query()
+    for _ in range(3):
+        root.update()
+    check("清空后输入为空", a.var.get(), "")
+    check_true("清空后按钮隐藏", not a.clear_btn.winfo_manager())
+    check_true("清空后焦点回输入框", isinstance(root.focus_get(), tk.Entry))
+    check_true("欢迎页恢复", "输入单词" in a.text.get("1.0", "end"))
+    a.var.set("apple")   # 恢复输入供后续断言
+
     print("== 主窗四层结构（UI-03）==")
     check_true("actionbar 层存在", hasattr(a, "actionbar") and hasattr(a, "mid"))
     check_true("操作栏初始隐藏", not a._actionbar_shown)

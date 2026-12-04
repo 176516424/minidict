@@ -462,7 +462,18 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                               width=12, command=self._snip_capture)
         snap_btn.pack(side="right")
         search_btn.pack(side="right", padx=(0, 6))
+        # 清空（UI-04）：输入非空时可见；图标按钮配 tooltip 保证可发现
+        self.clear_btn = ttk.Button(entryrow, text="✕", width=3,
+                                    command=self._clear_query, style="Snap.TButton")
+        self.clear_btn.pack(side="right", padx=(0, 6))
+        self.var.trace_add("write", lambda *_: self._sync_clear_btn())
+        self._sync_clear_btn()
         self.entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 8))
+        # 图标型/次要按钮 tooltip（UI-04：可发现性）
+        from minidict.tooltip import ToolTip
+        ToolTip(self.clear_btn, "清空输入")
+        ToolTip(snap_btn, "截图取词：框选屏幕文字，离线 OCR 后自动查词")
+        ToolTip(search_btn, "查询当前输入（回车同效）")
         # 输入联想（借鉴欧路 DicLibs::addNormalizedSuggestionList）
         self.tip_win = None
         self.tip_list = None
@@ -1199,12 +1210,37 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             self.tip_list.insert("end", text)
         self.tip_list.selection_clear(0, "end")
         self.tip_list.selection_set(0)
-        self.tip_list.configure(width=max(28, max(len(t) for t, _ in self._tip_items)))
+        # 宽度 clamp（UI-04）：字符数估宽不超过窗口右缘-24px 安全边距，
+        # 中文联想条目（字符少但像素宽）否则会溢出窗口；高度 ≤8 条不遮底栏。
+        chars = max(len(t) for t, _ in self._tip_items)
+        avg_px = max(1, self.entry.winfo_width() // max(1, len(self.var.get()) or 1))
+        est_px = chars * max(7, min(avg_px, 14))   # 字符像素宽经验区间 7..14
+        max_px = max(200, self.root.winfo_width() - 24)
+        self.tip_list.configure(width=max(28, min(chars, max_px // avg_px
+                                                    if avg_px else chars)),
+                                height=min(8, len(self._tip_items)))
         x = self.entry.winfo_rootx()
         y = self.entry.winfo_rooty() + self.entry.winfo_height()
         self.tip_win.wm_geometry(f"+{x}+{y}")
         self.tip_win.deiconify()
         self.tip_win.lift()
+        # 实际渲染后若仍超窗口右缘（CJK 像素宽），按实测宽度再收一次
+        self.tip_win.after(10, lambda: self._clamp_tip_width(x))
+
+    def _clamp_tip_width(self, x: int):
+        """联想列表渲染后按实测宽度收窄/回拉位置，保证不出窗口右缘（UI-04）。"""
+        if self.tip_win is None:
+            return
+        try:
+            win_w = self.tip_win.winfo_reqwidth()
+            right_edge = self.root.winfo_rootx() + self.root.winfo_width()
+            if x + win_w > right_edge:
+                # 超缘：按可用像素换算回 Listbox 字符宽
+                avail = max(200, right_edge - x)
+                char_px = max(1, win_w // max(1, int(self.tip_list.cget("width"))))
+                self.tip_list.configure(width=max(20, avail // char_px))
+        except tk.TclError:
+            pass
 
     def _tip_move(self, delta: int):
         if self.tip_win is None or not self.tip_list.size():
@@ -1268,6 +1304,25 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         if self._actionbar_shown:
             self.actionbar.pack_forget()
             self._actionbar_shown = False
+
+    def _sync_clear_btn(self):
+        """输入非空时显示清空按钮（UI-04）；空输入时隐藏占位。"""
+        try:
+            if self.var.get():
+                self.clear_btn.pack_info()   # 已 pack 则跳过
+            else:
+                self.clear_btn.pack_forget()
+        except tk.TclError:
+            pass
+        if self.var.get() and not self.clear_btn.winfo_manager():
+            self.clear_btn.pack(side="right", padx=(0, 6), before=self.entry)
+
+    def _clear_query(self):
+        """清空输入并回欢迎页（UI-04）：焦点留在输入框便于重新输入。"""
+        self.var.set("")
+        self._hide_tips()
+        self._show_welcome()
+        self.entry.focus_set()
 
     def _qlog_finish(self, word: str, kind: str, hit: bool, n_results: int,
                      dicts: list[str] | None, t0: float) -> None:
