@@ -161,6 +161,35 @@ def _clip_preview(text: str | None, limit: int = 30) -> str:
     return repr(text[:limit]) + ("…" if len(text) > limit else "")
 
 
+def _virtual_screen() -> tuple[int, int, int, int]:
+    """整个虚拟桌面（多显示器）几何 (x, y, w, h)；口径与 snip._virtual_screen
+    一致。气泡必须按此 clamp——winfo_screenwidth() 只返回主屏宽度，会把
+    副屏上的弹出位置错误地拉回主屏（实测踩坑：5120x1440 双屏）。"""
+    if sys.platform == "win32":
+        try:
+            u = ctypes.windll.user32
+            x, y = u.GetSystemMetrics(76), u.GetSystemMetrics(77)   # SM_X/YPVIRTUALSCREEN
+            w, h = u.GetSystemMetrics(78), u.GetSystemMetrics(79)   # SM_CX/CYVIRTUALSCREEN
+            if w > 0 and h > 0:
+                return x, y, w, h
+        except Exception:
+            pass
+    return 0, 0, 0, 0
+
+
+def _popup_pos(x: int | None, y: int | None, w: int, h: int,
+               vs: tuple[int, int, int, int]) -> tuple[int, int]:
+    """气泡期望位置（鼠标点）-> clamp 后的窗口左上角，范围=整个虚拟桌面。
+
+    - 有鼠标坐标：右下偏移 (12, 18)，clamp 到虚拟桌面内；
+    - 无鼠标坐标：虚拟桌面居中。调用方保证 vs 宽高 > 0。"""
+    vx, vy, vw, vh = vs
+    px = (x + 12) if x is not None else vx + (vw - w) // 2
+    py = (y + 18) if y is not None else vy + (vh - h) // 2
+    return (max(vx, min(px, vx + vw - w - 8)),
+            max(vy, min(py, vy + vh - h - 8)))
+
+
 def classify(text: str) -> tuple[str, str]:
     """把选中文本分流为 (模式, 查询对象)。
 
@@ -341,7 +370,6 @@ class SelectMixin:
 
     def _show_select_popup(self, word: str, query: str):
         """在鼠标附近弹无边框气泡：词头 + 各库释义（截断）+ 发音/主窗/关闭。"""
-        import sys as _sys
         win = getattr(self, "_sel_popup", None)
         if win is not None:
             try:
@@ -403,12 +431,10 @@ class SelectMixin:
         except Exception:
             pass
 
-        # 定位：鼠标光标附近，clamp 到屏幕内
+        # 定位：鼠标光标附近，clamp 到整个虚拟桌面（多显示器，副屏也能弹对位置）
         x = y = None
-        if _sys.platform == "win32":
+        if sys.platform == "win32":
             try:
-                import ctypes
-
                 class _PT(ctypes.Structure):
                     _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
 
@@ -419,10 +445,11 @@ class SelectMixin:
                 pass
         win.update_idletasks()
         w, h = win.winfo_reqwidth(), win.winfo_reqheight()
-        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
-        x = (sw - w) // 2 if x is None else x + 12
-        y = (sh - h) // 2 if y is None else y + 18
-        win.wm_geometry(f"+{max(0, min(x, sw - w - 8))}+{max(0, min(y, sh - h - 8))}")
+        vs = _virtual_screen()
+        if vs[2] <= 0 or vs[3] <= 0:
+            vs = (0, 0, win.winfo_screenwidth(), win.winfo_screenheight())
+        px, py = _popup_pos(x, y, w, h, vs)
+        win.wm_geometry(f"+{px}+{py}")
         win.lift()
         win.focus_force()
 

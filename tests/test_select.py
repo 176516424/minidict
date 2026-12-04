@@ -61,6 +61,24 @@ if sys.platform == "win32":
     seq0 = selmod.clipboard_seq()
     check_true("clipboard_seq 返回正整数", isinstance(seq0, int) and seq0 > 0)
 
+# ---------- 2b. 气泡定位：虚拟桌面 clamp（双屏场景回归） ----------
+
+vs_dual = (0, 0, 5120, 1440)          # 用户实际环境：双 2560 屏横排
+check("副屏鼠标位置不被拉回主屏",
+      selmod._popup_pos(3000, 700, 360, 200, vs_dual), (3012, 718))
+check("右边缘溢出 clamp 到虚拟桌面右界",
+      selmod._popup_pos(5000, 100, 360, 200, vs_dual), (5120 - 360 - 8, 118))
+check("下边缘溢出 clamp 到虚拟桌面下界",
+      selmod._popup_pos(100, 1400, 360, 200, vs_dual), (112, 1440 - 200 - 8))
+check("无鼠标坐标时虚拟桌面居中",
+      selmod._popup_pos(None, None, 360, 200, vs_dual),
+      ((5120 - 360) // 2, (1440 - 200) // 2))
+vs_left = (-2560, 0, 5120, 1440)      # 主屏在左、副屏在负坐标一侧
+check("负坐标副屏鼠标位置保持", selmod._popup_pos(-2500, 700, 360, 200, vs_left),
+      (-2488, 718))
+check_true("win32 下 _virtual_screen 返回正尺寸",
+      sys.platform != "win32" or selmod._virtual_screen()[2] > 0)
+
 # ---------- 3. 词/句分流 ----------
 
 from minidict.select import classify
