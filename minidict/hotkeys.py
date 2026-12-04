@@ -7,7 +7,8 @@
 
 热键配置：
 - 默认 DEFAULT_CONFIG：snip=Ctrl+Alt+S（截图取词）、show=Ctrl+Alt+M（唤起主窗）、
-  select=Ctrl+Alt+Q（划词查词）。刻意避开单键与常见应用组合
+  select=Ctrl+Alt+D（划词查词，D=Dictionary；原 Ctrl+Alt+Q 与常见截图
+  工具热键冲突，2026-12-04 改换）。刻意避开单键与常见应用组合
   （F4 关标签、Ctrl+O 打开文件、Ctrl+Q 退出——全局热键会整组吞掉这些键）
 - 用户配置为字符串（如 "Ctrl+O"、"F4"），由应用层持久化到 hotkeys.json
 - 支持修饰键 Ctrl/Alt/Shift/Win + 主键 A-Z、0-9、F1-F24；
@@ -38,7 +39,7 @@ _MOD_ORDER = [("ctrl", "Ctrl"), ("alt", "Alt"), ("shift", "Shift"), ("win", "Win
 ACTION_NAMES = {"snip": "截图取词", "show": "唤起主窗", "select": "划词查词"}
 
 # 默认热键配置 {动作: 键描述}——统一 Ctrl+Alt 组，低冲突
-DEFAULT_CONFIG = {"snip": "Ctrl+Alt+S", "show": "Ctrl+Alt+M", "select": "Ctrl+Alt+Q"}
+DEFAULT_CONFIG = {"snip": "Ctrl+Alt+S", "show": "Ctrl+Alt+M", "select": "Ctrl+Alt+D"}
 
 
 class HotkeyError(ValueError):

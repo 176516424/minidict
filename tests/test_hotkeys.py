@@ -61,7 +61,7 @@ print("== hotkeys 模块 ==")
 print("== 热键配置解析 ==")
 check("默认配置 snip=Ctrl+Alt+S", hkmod.DEFAULT_CONFIG.get("snip"), "Ctrl+Alt+S")
 check("默认配置 show=Ctrl+Alt+M", hkmod.DEFAULT_CONFIG.get("show"), "Ctrl+Alt+M")
-check("默认配置 select=Ctrl+Alt+Q", hkmod.DEFAULT_CONFIG.get("select"), "Ctrl+Alt+Q")
+check("默认配置 select=Ctrl+Alt+D", hkmod.DEFAULT_CONFIG.get("select"), "Ctrl+Alt+D")
 check("parse_combo Ctrl+Alt+M 规范化", hkmod.parse_combo("Ctrl+Alt+M")[2], "Ctrl+Alt+M")
 check("parse_combo F4", hkmod.parse_combo("F4")[2], "F4")
 check_raises("parse_combo 拒绝无修饰键单字母", hkmod.HotkeyError,
@@ -88,8 +88,8 @@ check_true("root 绑定了 Ctrl+Alt+S（默认 snip 键）",
 check_true("输入框绑定了 Ctrl+Alt+S", bool(app.entry.bind("<Control-Alt-s>")))
 check_true("root 绑定了 Ctrl+Alt+M（默认 show 键）",
            bool(root.bind("<Control-Alt-m>")) and bool(root.bind("<Control-Alt-M>")))
-check_true("root 绑定了 Ctrl+Alt+Q（默认 select 键）",
-           bool(root.bind("<Control-Alt-q>")))
+check_true("root 绑定了 Ctrl+Alt+D（默认 select 键）",
+           bool(root.bind("<Control-Alt-d>")))
 check_true("Ctrl+F 绑定（聚焦输入框）", bool(root.bind_all("<Control-f>")))
 
 print("== Ctrl+F 聚焦输入框 ==")
