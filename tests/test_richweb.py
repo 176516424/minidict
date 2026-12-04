@@ -4,6 +4,9 @@
 render 集成三级回退（Tkhtml → htmlrich → 纯文本）、frame 清理。
 真实 Oxford O8C 词典在 tests 不可用时用合成 MdxDict stub。
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import sys
 import os
 

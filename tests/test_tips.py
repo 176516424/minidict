@@ -8,6 +8,9 @@ test_tips.py — 输入联想（中文释义联想 + 前缀联想）测试
 
 需要图形环境：无 DISPLAY 时自动跳过（沙箱中先 Xvfb :99）。
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import os
 import sys
 

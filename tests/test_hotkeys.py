@@ -3,6 +3,9 @@
 
 运行：DISPLAY=:99 python3 tests/test_hotkeys.py
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import os
 import sys
 import time

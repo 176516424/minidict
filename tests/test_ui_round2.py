@@ -4,6 +4,9 @@
 
 运行：python tests/test_ui_round2.py
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import os
 import re
 import sys

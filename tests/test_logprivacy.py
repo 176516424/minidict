@@ -5,6 +5,9 @@
 clear_files 清理入口（文本日志 + crops 选区图）。脚本式（自带 PASS/FAIL）。
 日志目录 monkeypatch 到临时目录，不污染仓库根 logs/。
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import os
 import sys
 import tempfile

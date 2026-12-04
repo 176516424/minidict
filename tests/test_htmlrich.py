@@ -10,6 +10,9 @@
 4. MddDict：read_bytes 记录字节读取（fake 记录块）与 resource 路径归一化命中
 5. audio.play：非 Windows/空数据返回 False（不真发声）
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import io
 import os
 import sys

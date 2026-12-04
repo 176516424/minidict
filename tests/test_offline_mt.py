@@ -12,6 +12,9 @@
 
 运行：python tests/test_offline_mt.py
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import os
 import sys
 import time

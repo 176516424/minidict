@@ -7,6 +7,9 @@ test_affix.py — AffixMgr（Hunspell 词缀引擎迁移）测试
    规则形还原、不规则形直查、词族生成、盲拆对比
 3. dictlib.load_dict 自动路由（.dic+.aff -> HunspellDict）
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import os
 import sys
 import tempfile

@@ -4,6 +4,9 @@ test_querylog.py — 查询行为日志（SQLite）测试
 覆盖：写入/读取、字段完整、统计、导出 JSONL/CSV、行数上限裁剪、
 线程并发写、损坏文件降级、单例。脚本式（自带 PASS/FAIL，逐个直接跑）。
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import json
 import os
 import sys

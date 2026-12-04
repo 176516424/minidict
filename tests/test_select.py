@@ -8,6 +8,9 @@ send_ctrl_c 只断言 INPUT 结构正确（sizeof==40 on x64），不真发按�
 
 零第三方依赖；需要带 tkinter 的 Python（Windows 用 C:\\Python312\\python.exe）。
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import ctypes
 import os
 import sys
