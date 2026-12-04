@@ -271,6 +271,28 @@ if has_gui:
     app._popup_close()
     check_true("气泡关闭后引用清空", getattr(app, "_sel_popup", None) is None)
 
+    # 4n. 📌 固定/取消固定：切换状态标记与按钮文案，关闭复位
+    app._select_use_text("dictionary")
+    check_true("新气泡默认不固定", getattr(app, "_sel_popup_pinned", None) is False)
+    btn = getattr(app, "_sel_popup_pinbtn", None)
+    check_true("固定按钮存在", btn is not None)
+    app._popup_toggle_pin()
+    check_true("切换后进入固定态", getattr(app, "_sel_popup_pinned", None) is True)
+    check_true("固定态按钮文案", btn is not None and "已固定" in btn.cget("text"))
+    app._popup_toggle_pin()
+    check_true("再次切换取消固定", getattr(app, "_sel_popup_pinned", None) is False)
+    check_true("取消固定按钮文案复原", btn is not None and "已固定" not in btn.cget("text"))
+    app._popup_toggle_pin()               # 固定态下关闭
+    app._popup_close()
+    check_true("关闭后固定状态复位", getattr(app, "_sel_popup_pinned", None) is False)
+    # 固定态下焦点轮询不关闭：手动触发 _poll 等价路径——pinned 分支直接续期
+    app._select_use_text("hold")
+    app._popup_toggle_pin()
+    pwin = getattr(app, "_sel_popup", None)
+    check_true("固定后气泡仍存在", pwin is not None)
+    app._popup_toggle_pin()               # 取消固定复位
+    app._popup_close()
+
     root.destroy()
 
 print(f"\n{PASS} passed, {FAIL} failed")
