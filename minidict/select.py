@@ -26,6 +26,7 @@ import re
 import sys
 import tkinter as tk
 
+from minidict import sellog
 from minidict.dictlib import HAS_CJK
 
 # 轮询参数：目标程序响应 Ctrl+C 通常 <300ms，留到 1.2s 兜底慢程序
@@ -137,6 +138,28 @@ def clipboard_seq() -> int | None:
         return None
 
 
+def foreground_title() -> str:
+    """当前前台窗口标题（排障日志用；失败返回空串）。"""
+    if sys.platform != "win32":
+        return ""
+    try:
+        user32 = ctypes.windll.user32
+        buf = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(user32.GetForegroundWindow(), buf, 256)
+        return buf.value
+    except Exception:
+        return ""
+
+
+def _clip_preview(text: str | None, limit: int = 30) -> str:
+    """剪贴板文本的日志预览：截断 + 换行折叠，None/空标注清楚。"""
+    if text is None:
+        return "<non-text>"
+    if not text:
+        return "<empty>"
+    return repr(text[:limit]) + ("…" if len(text) > limit else "")
+
+
 def classify(text: str) -> tuple[str, str]:
     """把选中文本分流为 (模式, 查询对象)。
 
@@ -170,18 +193,29 @@ class SelectMixin:
             self._select_prev_clip = None
         self._select_prev_seq = clipboard_seq()
         self._select_wait_ms = 0
+        sellog.begin()
+        sellog.log("grab", prev=_clip_preview(self._select_prev_clip),
+                   prev_seq=self._select_prev_seq)
         self._select_send_when_ready()
 
     def _select_send_when_ready(self):
         """等物理修饰键松开后再模拟 Ctrl+C（_select_wait_ms 兜底，不永久等待）。"""
         if getattr(self, "_select_inflight", 0) <= 0:
             return
-        if mods_held() and self._select_wait_ms < _MODS_WAIT_MS:
+        if mods_held():
             self._select_wait_ms += _MODS_POLL_MS
-            self.root.after(_MODS_POLL_MS, self._select_send_when_ready)
-            return
-        if not send_ctrl_c():
+            if self._select_wait_ms < _MODS_WAIT_MS:
+                self.root.after(_MODS_POLL_MS, self._select_send_when_ready)
+                return
+            sellog.log("mods_wait_timeout", ms=self._select_wait_ms,
+                       fg=foreground_title())   # 600ms 兜底：仍按着也发送
+        if self._select_wait_ms:
+            sellog.log("mods_wait_done", ms=self._select_wait_ms)
+        sent = send_ctrl_c()
+        sellog.log("send_ctrl_c", ok=sent, fg=foreground_title())
+        if not sent:
             self._select_inflight = 0
+            sellog.end("platform-unsupported")
             self._select_show("当前平台不支持划词（仅 Windows）", ok=False)
             return
         self._select_deadline = 0
@@ -208,6 +242,9 @@ class SelectMixin:
         changed = cur is not None and cur.strip() and (cur != prev or seq_changed)
         if changed:
             text = cur.strip()
+            sellog.log("got_text", len=len(text),
+                       text=_clip_preview(text), seq_changed=seq_changed)
+            sellog.end("ok")
             self._select_restore()
             self._select_inflight = 0
             self._select_use_text(text)
@@ -215,6 +252,9 @@ class SelectMixin:
         self._select_deadline += _POLL_MS
         if self._select_deadline >= _POLL_DEADLINE_MS:
             self._select_inflight = 0
+            sellog.log("timeout", cur=_clip_preview(cur), seq_changed=seq_changed,
+                       prev_seq=prev_seq, seq=seq, fg=foreground_title())
+            sellog.end("timeout")
             self._select_show("未取到选中文本（目标程序可能不支持 Ctrl+C 复制，"
                               "或以管理员权限运行）", ok=False)
             return
