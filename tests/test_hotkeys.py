@@ -59,22 +59,23 @@ root.update()
 
 print("== hotkeys 模块 ==")
 print("== 热键配置解析 ==")
-check("默认配置 snip=F4", hkmod.DEFAULT_CONFIG.get("snip"), "F4")
-check("默认配置 show=Ctrl+O", hkmod.DEFAULT_CONFIG.get("show"), "Ctrl+O")
-check("parse_combo Ctrl+O", hkmod.parse_combo("Ctrl+O")[2], "Ctrl+O")
+check("默认配置 snip=Ctrl+Alt+S", hkmod.DEFAULT_CONFIG.get("snip"), "Ctrl+Alt+S")
+check("默认配置 show=Ctrl+Alt+M", hkmod.DEFAULT_CONFIG.get("show"), "Ctrl+Alt+M")
+check("默认配置 select=Ctrl+Alt+Q", hkmod.DEFAULT_CONFIG.get("select"), "Ctrl+Alt+Q")
 check("parse_combo Ctrl+Alt+M 规范化", hkmod.parse_combo("Ctrl+Alt+M")[2], "Ctrl+Alt+M")
 check("parse_combo F4", hkmod.parse_combo("F4")[2], "F4")
 check_raises("parse_combo 拒绝无修饰键单字母", hkmod.HotkeyError,
              lambda: hkmod.parse_combo("O"))
 check_raises("parse_combo 拒绝空描述", hkmod.HotkeyError, lambda: hkmod.parse_combo(""))
 check_raises("parse_combo 拒绝 F25", hkmod.HotkeyError, lambda: hkmod.parse_combo("F25"))
-check("tk_sequences Ctrl+O", hkmod.tk_sequences("Ctrl+O"), ["<Control-o>", "<Control-O>"])
+check("tk_sequences Ctrl+Alt+M", hkmod.tk_sequences("Ctrl+Alt+M"),
+      ["<Control-Alt-m>", "<Control-Alt-M>"])
 check("tk_sequences F4", hkmod.tk_sequences("F4"), ["<F4>"])
 bindings = hkmod.build_bindings(hkmod.DEFAULT_CONFIG)
 check("默认绑定含 snip", [b[0] for b in bindings][:1], ["snip"])
 check("默认绑定含 show", [b[0] for b in bindings][1], "show")
 check_true("status_hint 提及截图取词", "截图取词" in hkmod.status_hint())
-check_true("app 配置加载默认值（show=Ctrl+O）", app._hk_config.get("show") == "Ctrl+O")
+check_true("app 配置加载默认值（show=Ctrl+Alt+M）", app._hk_config.get("show") == "Ctrl+Alt+M")
 if sys.platform == "win32":
     check_true("Windows 下 available=True（注册热键）", hkmod.HotkeyManager().available)
 else:
@@ -82,10 +83,13 @@ else:
 check_true("poll 空队列不抛异常", hkmod.HotkeyManager().poll(lambda a: None) is None)
 
 print("== 应用内快捷键绑定 ==")
-check_true("root 绑定了 F4（默认 snip 键）", bool(root.bind("<F4>")))
-check_true("输入框绑定了 F4", bool(app.entry.bind("<F4>")))
-check_true("root 绑定了 Ctrl+O（默认 show 键）",
-           bool(root.bind("<Control-o>")) and bool(root.bind("<Control-O>")))
+check_true("root 绑定了 Ctrl+Alt+S（默认 snip 键）",
+           bool(root.bind("<Control-Alt-s>")) and bool(root.bind("<Control-Alt-S>")))
+check_true("输入框绑定了 Ctrl+Alt+S", bool(app.entry.bind("<Control-Alt-s>")))
+check_true("root 绑定了 Ctrl+Alt+M（默认 show 键）",
+           bool(root.bind("<Control-Alt-m>")) and bool(root.bind("<Control-Alt-M>")))
+check_true("root 绑定了 Ctrl+Alt+Q（默认 select 键）",
+           bool(root.bind("<Control-Alt-q>")))
 check_true("Ctrl+F 绑定（聚焦输入框）", bool(root.bind_all("<Control-f>")))
 
 print("== Ctrl+F 聚焦输入框 ==")
@@ -130,7 +134,7 @@ if sys.platform == "win32":
     # 还原默认配置
     app._hk_config = dict(hkmod.DEFAULT_CONFIG)
     app._apply_hotkeys()
-    check_true("还原默认后 F4 重新绑定", bool(root.bind("<F4>")))
+    check_true("还原默认后 Ctrl+Alt+S 重新绑定", bool(root.bind("<Control-Alt-s>")))
 
 print("== 截图取词热键链路：隐藏主窗 -> 选区 -> OCR -> 恢复 ==")
 # 注入固定 OCR 结果（不抓真实桌面：真人用机器上屏幕内容不可控，天然不稳定）
@@ -166,6 +170,74 @@ root.update()
 app._snip_ocr((0, 0, 2, 2))  # 面积过小 -> 无识别文字
 wait_snip()
 check("OCR 失败后主窗也恢复", root.state(), "normal")
+
+print("== 改键捕获模式（对话框）==")
+# 捕获会写 hotkeys.json（用户配置）——测试前备份、结束恢复，避免污染真实配置
+import json as _json
+_hk_cfg_path = md.HOTKEYS_CFG
+_hk_backup = open(_hk_cfg_path, encoding="utf-8").read() if os.path.exists(_hk_cfg_path) else None
+# messagebox.showwarning 会弹模态框卡死测试：替换为记录器
+_warns = []
+_real_warn = md.messagebox.showwarning
+md.messagebox.showwarning = lambda *a, **k: _warns.append(a[0] if a else "")
+
+_hkwin = app._open_hotkey_cfg()
+root.update()
+# 对话框子控件：[0]=说明 Label，[1..3]=snip/show/select 行，[-1]=按钮区
+_snip_row, _show_row, _select_row = (_hkwin.winfo_children()[1],
+                                     _hkwin.winfo_children()[2],
+                                     _hkwin.winfo_children()[3])
+_snip_lbl = _snip_row.winfo_children()[1]
+_select_lbl = _select_row.winfo_children()[1]
+
+# 5a. 修饰键单独按下：保持捕获（旧版在此退出捕获 -> 组合键永远无法完成）
+app._capture_hotkey("select", _select_lbl, _hkwin)
+root.update()
+check("捕获中提示", "按下新组合键" in _select_lbl.cget("text"), True)
+_hkwin.event_generate("<Control_L>")
+root.update()
+check("按 Ctrl 后仍处捕获模式", app._hk_editing, "select")
+check_true("按 Ctrl 后提示未退回", "按下新组合键" in _select_lbl.cget("text"))
+_hkwin.event_generate("<Alt_L>")
+root.update()
+check("按 Alt 后仍处捕获模式", app._hk_editing, "select")
+
+# 5b. 组合键完成捕获：Ctrl+Alt+9 -> select 换绑成功
+_hkwin.event_generate("<Control-Alt-9>")
+root.update()
+check("组合键写入配置", app._hk_config.get("select"), "Ctrl+Alt+9")
+check_true("捕获标记已复位", app._hk_editing is None)
+check_true("提示已更新为新键", "Ctrl+Alt+9" in _select_lbl.cget("text"))
+if sys.platform == "win32" and app.hotkeys is not None:
+    check_true("新键已重新注册为全局热键", "select" in app.hotkeys.registered)
+
+# 5c. 捕获期间全局动作被抑制（防误触截图/划词）
+app._hk_editing = "snip"
+_before = getattr(app, "_snip_inflight", 0)
+app._on_hotkey("snip")
+root.update()
+check("捕获期间 snip 动作被忽略", getattr(app, "_snip_inflight", 0), _before)
+app._hk_editing = None
+
+# 5d. Esc 取消：配置不变
+app._capture_hotkey("snip", _snip_lbl, _hkwin)
+root.update()
+_before_cfg = dict(app._hk_config)
+_hkwin.event_generate("<Escape>")
+root.update()
+check("Esc 取消后配置不变", app._hk_config, _before_cfg)
+check_true("Esc 取消后捕获复位", app._hk_editing is None)
+
+# 还原用户配置文件与测试改动的配置
+_hkwin.destroy()
+md.messagebox.showwarning = _real_warn
+app._hk_config = dict(hkmod.DEFAULT_CONFIG)
+app._apply_hotkeys()
+if _hk_backup is None:
+    if os.path.exists(_hk_cfg_path):
+        os.remove(_hk_cfg_path)
+else:
+    open(_hk_cfg_path, "w", encoding="utf-8").write(_hk_backup)
 
 root.destroy()
 print(f"\n结果：{_PASS} 通过, {_FAIL} 失败")

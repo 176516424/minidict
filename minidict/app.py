@@ -505,7 +505,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
 
     def _setup_hotkeys(self):
         """应用内快捷键（全平台）+ 全局热键（Windows，零依赖 ctypes）。
-        热键来自 hotkeys.json 用户配置（默认 snip=F4、show=Ctrl+O）。"""
+        热键来自 hotkeys.json 用户配置（默认 snip=Ctrl+Alt+S、show=Ctrl+Alt+M）。"""
         from minidict import hotkeys as hkmod
         self._pre_snip_visible = True
         self.hotkeys = None
@@ -613,17 +613,46 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         _ = win
 
     def _capture_hotkey(self, action: str, lbl, win):
-        """进入按键捕获模式：下一次按键即为新热键（Esc 取消）。"""
+        """进入按键捕获模式：下一次「组合键」即为新热键（Esc 取消）。
+
+        修复记录：
+        - 修饰键（Ctrl/Alt/Shift 单独按下）只等待、不退出捕获——此前任何
+          按键都会置 `_hk_editing = None`，用户按下 Ctrl 的瞬间捕获就结束，
+          组合键永远无法完成（实测必失败）。
+        - 进入捕获时注销全部全局热键：RegisterHotKey 会系统级吞掉已注册
+          组合（F4/Ctrl+O 等），导致这些键既捕获不到、又会误触发动作。
+          捕获结束（应用新键 / Esc / 关窗）统一经 `_apply_hotkeys` 恢复。
+        """
         self._hk_editing = action
         lbl.configure(text="按下新组合键…", foreground="#b14500")
+        # 注销全局热键：捕获的按键才可能到达本窗口，也不会误触截图/划词
+        try:
+            if self.hotkeys is not None:
+                self.hotkeys.stop()
+        except Exception:
+            pass
+
+        def finish():
+            """退出捕获模式并恢复全局热键注册。"""
+            try:
+                win.unbind("<KeyPress>")
+            except Exception:
+                pass
+            if self._hk_editing == action:
+                self._hk_editing = None
+            self._apply_hotkeys()
+            self._update_hotkey_hint()
 
         def on_key(e):
             if self._hk_editing != action:
                 return
-            win.unbind("<KeyPress>")
-            self._hk_editing = None
+            # 修饰键按下属于组合键的中间态：保持捕获，等主键
+            if e.keysym in ("Control_L", "Control_R", "Alt_L", "Alt_R",
+                            "Shift_L", "Shift_R", "Meta_L", "Meta_R"):
+                return "break"
             if e.keysym == "Escape":
                 lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
+                finish()
                 return "break"
             # 从事件还原组合键：state 位 Windows Tk 掩码 Shift=0x1 Control=0x4，
             # Alt 在 Windows 上是 0x20000（X11 Mod1 为 0x8，一并兼容）
@@ -635,10 +664,8 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             if e.state & 0x0001:
                 mods.append("Shift")
             key = e.keysym
-            if key in ("Control_L", "Control_R", "Alt_L", "Alt_R",
-                       "Shift_L", "Shift_R", "Meta_L", "Meta_R"):
-                lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
-                return "break"
+            if len(key) == 1 and key.isalpha():
+                key = key.upper()          # 规范显示与存储（Ctrl+Alt+S 而非 Ctrl+Alt+s）
             spec = "+".join(mods + [key])
             from minidict import hotkeys as hkmod
             try:
@@ -646,6 +673,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             except hkmod.HotkeyError as ex:
                 messagebox.showwarning("无效热键", str(ex), parent=win)
                 lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
+                finish()
                 return "break"
             # 两个动作不能共用同一组合键
             other = [a for a, s in self._hk_config.items() if s == spec and a != action]
@@ -654,15 +682,27 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                                        f"{spec} 已被「{hkmod.ACTION_NAMES[other[0]]}」使用",
                                        parent=win)
                 lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
+                finish()
                 return "break"
-            self._apply_new_hotkey(action, spec, lbl, old=self._hk_config.get(action), win=win)
+            self._apply_new_hotkey(action, spec, lbl, old=self._hk_config.get(action),
+                                   win=win, finish=finish)
             return "break"
 
         win.bind("<KeyPress>", on_key)
+
+        def on_close(_e):
+            if self._hk_editing == action:
+                lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
+                finish()
+            return None
+
+        # 用户没按键直接关窗：也要恢复全局热键
+        win.bind("<Destroy>", on_close)
         win.focus_set()
 
-    def _apply_new_hotkey(self, action: str, spec: str, lbl, old, win):
-        """保存新热键并重注册；全局注册失败（被占用）时回退旧值。"""
+    def _apply_new_hotkey(self, action: str, spec: str, lbl, old, win, finish=None):
+        """保存新热键并重注册；全局注册失败（被占用）时回退旧值。
+        finish：捕获模式的统一退出回调（解绑按键/复位标记/恢复全局热键）。"""
         from minidict import hotkeys as hkmod
         self._hk_config[action] = spec
         self._save_hk_config()
@@ -678,7 +718,10 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             self._save_hk_config()
             self._apply_hotkeys()
         lbl.configure(text=self._hk_config.get(action, "—"), foreground="#333333")
-        self._update_hotkey_hint()
+        if finish is not None:
+            finish()
+        else:
+            self._update_hotkey_hint()
 
     def _update_hotkey_hint(self):
         """按当前配置刷新状态栏热键提示（写 hint 槽，不覆盖词库统计）。"""
@@ -720,6 +763,9 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self.root.after(100, self._poll_hotkeys)
 
     def _on_hotkey(self, action: str):
+        if getattr(self, "_hk_editing", None):
+            # 改键捕获期间忽略全局动作（防误触截图/划词）
+            return
         if action == "snip":
             self._snip_capture()
         elif action == "show":
@@ -1334,7 +1380,7 @@ def _single_instance_check() -> bool:
 
 def _start_restore_listener(root, app):
     """已有实例侧：轮询单实例恢复事件（auto-reset），收到即唤回主窗。
-    复用 Ctrl+O 的 _show_main——窗口状态变更始终在属主进程内完成，
+    复用「唤起主窗」的 _show_main——窗口状态变更始终在属主进程内完成，
     第二个进程只发信号，不跨进程操作任何控件。"""
     if sys.platform != "win32" or os.environ.get("MINIDICT_ALLOW_MULTI"):
         return

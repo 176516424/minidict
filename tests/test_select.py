@@ -35,14 +35,14 @@ def check_true(name, cond):
 
 # ---------- 1. 热键配置 ----------
 
-check("默认配置 select=Ctrl+Q", hkmod.DEFAULT_CONFIG.get("select"), "Ctrl+Q")
+check("默认配置 select=Ctrl+Alt+Q", hkmod.DEFAULT_CONFIG.get("select"), "Ctrl+Alt+Q")
 check("ACTION_NAMES 含划词中文名", hkmod.ACTION_NAMES.get("select"), "划词查词")
 actions = [b[0] for b in hkmod.build_bindings(hkmod.DEFAULT_CONFIG)]
 check_true("默认绑定含 select", "select" in actions)
 check_true("snip 仍是默认绑定第 1 项", actions and actions[0] == "snip")
 check_true("show 仍是默认绑定第 2 项", len(actions) > 1 and actions[1] == "show")
-check("tk_sequences Ctrl+Q", hkmod.tk_sequences("Ctrl+Q"),
-      ["<Control-q>", "<Control-Q>"])
+check("tk_sequences Ctrl+Alt+Q", hkmod.tk_sequences("Ctrl+Alt+Q"),
+      ["<Control-Alt-q>", "<Control-Alt-Q>"])
 
 # ---------- 2. send_ctrl_c 结构正确性（不真发按键） ----------
 
