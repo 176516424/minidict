@@ -434,7 +434,11 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         except tk.TclError:
             pass
 
-        # 先固定底部栏，再让中间区域占满剩余空间（避免 expand 把底栏挤出窗口）
+        # ---------- 主窗四层结构（UI-03）----------
+        # 第一层 搜索与全局操作（top） / 第二层 结果操作栏（actionbar，随结果状态显隐）
+        # 第三层 可滚动结果（mid，唯一 expand 区） / 第四层 状态与辅助入口（bottom）
+        # 伸缩规则：top/actionbar/bottom 均 fill=x 固定高，垂直空间全部让给 mid；
+        # bottom 最先 pack（side=bottom），保证窄高窗口下底栏不被挤出。
         bottom = ttk.Frame(root, padding=(14, 6, 14, 12))
         bottom.pack(fill="x", side="bottom")
 
@@ -472,9 +476,10 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self.entry.bind("<FocusOut>", lambda e: self.root.after(180, self._hide_tips))
         # Tab 序：输入框 → 查词 → 截图取词（同在 entryrow）→ 结果区（含词头动作）→ 底栏
 
-        # 中部：结果
-        mid = ttk.Frame(root, padding=(14, 6, 14, 6))
-        mid.pack(fill="both", expand=True)
+        # 中部：结果（第三层，唯一 expand 区）
+        self.mid = ttk.Frame(root, padding=(14, 6, 14, 6))
+        self.mid.pack(fill="both", expand=True)
+        mid = self.mid
         self.text = tk.Text(
             mid, wrap="word", font=("Segoe UI", 12),
             bg=_ui.BG_WHITE, fg=_ui.INK, relief="solid", bd=1,
@@ -516,6 +521,12 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self.text.tag_config("lbl", font=_ui.F_POS, foreground=_ui.ACCENT_ORANGE, lmargin1=26)
         self.text.tag_config("welcome_tip", font=_ui.F_WELCOME, foreground=_ui.INK_MUTED)
         self.text.configure(spacing1=2, spacing3=8)
+
+        # 第二层：结果操作栏（UI-03 骨架，UI-06 填充词条动作控件）。
+        # 独立层夹在 top 与 mid 之间：pack_forget 初始隐藏，不占垂直空间；
+        # 显示时不挤压 mid（垂直方向 mid 是唯一 expand 区，操作栏只是固定行）。
+        self.actionbar = ttk.Frame(root, padding=(14, 0, 14, 0))
+        self._actionbar_shown = False
 
         # 底部栏三段并存（拍板：状态栏互不覆盖）：
         # status=词库/词条/生词统计；msg=截图识别等瞬时消息；hint=全局热键提示
@@ -1244,6 +1255,19 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             self._show_welcome()
             return
         self._render_results(word, record=record)
+
+    def _show_actionbar(self):
+        """显示第二层结果操作栏（UI-03/UI-06）：before=mid 保证插在搜索区之下、
+        结果区之上；重复调用幂等。"""
+        if not self._actionbar_shown:
+            self.actionbar.pack(fill="x", side="top", before=self.mid)
+            self._actionbar_shown = True
+
+    def _hide_actionbar(self):
+        """隐藏结果操作栏（欢迎页/清空结果时调用）；幂等。"""
+        if self._actionbar_shown:
+            self.actionbar.pack_forget()
+            self._actionbar_shown = False
 
     def _qlog_finish(self, word: str, kind: str, hit: bool, n_results: int,
                      dicts: list[str] | None, t0: float) -> None:

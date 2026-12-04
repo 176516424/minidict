@@ -78,6 +78,30 @@ try:
     check_true("改键后提示跟随新配置", "Ctrl+Alt+K 截图取词" in a._welcome_tip())
     a._hk_config["snip"] = "Ctrl+Alt+S"
 
+    print("== 主窗四层结构（UI-03）==")
+    check_true("actionbar 层存在", hasattr(a, "actionbar") and hasattr(a, "mid"))
+    check_true("操作栏初始隐藏", not a._actionbar_shown)
+    a.var.set("apple")
+    a._do_search()
+    for _ in range(5):
+        root.update()
+    a._show_actionbar()
+    for _ in range(3):
+        root.update()
+    top_y = a.entry.winfo_rooty()
+    ab_y = a.actionbar.winfo_rooty()
+    mid_y = a.mid.winfo_rooty()
+    check_true("层序：搜索区 < 操作栏 < 结果区", top_y < ab_y < mid_y)
+    a._show_actionbar()
+    check_true("显示幂等", a._actionbar_shown)
+    h1 = a.mid.winfo_height()
+    a._hide_actionbar()
+    a._hide_actionbar()   # 幂等
+    for _ in range(3):
+        root.update()
+    h2 = a.mid.winfo_height()
+    check_true("隐藏后结果区恢复空间", h2 >= h1 and not a._actionbar_shown)
+
     print("== 组装查询 _sentence_assembly ==")
     rows = a._sentence_assembly("please on hold")
     check_true("组装出行", rows is not None and len(rows) >= 2)
