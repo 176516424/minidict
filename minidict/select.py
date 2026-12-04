@@ -460,12 +460,29 @@ class SelectMixin:
         if vs[2] <= 0 or vs[3] <= 0:
             vs = (0, 0, win.winfo_screenwidth(), win.winfo_screenheight())
         px, py = _popup_pos(x, y, w, h, vs)
-        # 与 snip 覆盖层同款写法：尺寸+位置一次给定（position-only 字符串
-        # 在部分 Tk/显示器组合下解释不一致，实测踩坑）
-        win.wm_geometry(f"{w}x{h}+{px}+{py}")
+        win.wm_geometry(f"{w}x{h}")          # 只定尺寸，位置交给 Win32 API
+        win.update()                          # 先映射出真实 HWND
+        # 直接按 GetCursorPos 同一坐标系落位：SetWindowPos 与 GetCursorPos
+        # 都是物理屏幕坐标，二者必然对准，绕过 Tk 对 geometry 的解释差异
+        moved = False
+        if sys.platform == "win32":
+            try:
+                u = ctypes.windll.user32
+                hwnd = u.GetAncestor(win.winfo_id(), 2) or win.winfo_id()  # GA_ROOT
+                u.SetWindowPos(hwnd, 0, px, py, 0, 0, 0x0001 | 0x0004)     # NOSIZE|NOZORDER
+                moved = True
+            except Exception:
+                pass
+        if not moved:
+            win.wm_geometry(f"{w}x{h}+{px}+{py}")   # 非 Windows 兜底走 Tk
+        own_run = sellog.current() is None   # 取词 run 已结束：自起自收保证落盘
+        if own_run:
+            sellog.begin()
         sellog.log("popup_pos", cursor=f"{x},{y}", vs=str(vs),
                    size=f"{w}x{h}", pos=f"{px},{py}",
-                   dpi=round(win.winfo_fpixels("1i")))
+                   dpi=round(win.winfo_fpixels("1i")), api=moved)
+        if own_run:
+            sellog.end("popup-pos")
         win.lift()
         win.focus_force()
 
