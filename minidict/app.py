@@ -539,25 +539,31 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self.actionbar = ttk.Frame(root, padding=(14, 0, 14, 0))
         self._actionbar_shown = False
 
-        # 底部栏三段并存（拍板：状态栏互不覆盖）：
-        # status=词库/词条/生词统计；msg=截图识别等瞬时消息；hint=全局热键提示
+        # 底部栏分层（UI-05）：左侧长期状态（status）+ 瞬时反馈（msg）；
+        # 右侧功能入口两级：词库管理（高频，一步可达）+ ☰ 工具菜单
+        # （我的单词/历史/快捷键/日志，低频溢出收纳）+ 📌 固定（最右）。
+        # 任何受支持宽度下功能都可达——不再依赖「隐藏提示腾位置」。
         self.status = ttk.Label(bottom, text="", foreground=_ui.INK_MUTED)
         self.status.pack(side="left")
         self.msg = ttk.Label(bottom, text="", foreground=_ui.INK_MUTED)
         self.msg.pack(side="left", padx=(14, 0))
-        ttk.Button(bottom, text="历史", command=self._open_history).pack(side="right")
-        ttk.Button(bottom, text="日志", command=self._open_log_settings).pack(side="right", padx=(8, 0))
-        ttk.Button(bottom, text="快捷键", command=self._open_hotkey_cfg).pack(side="right", padx=8)
-        ttk.Button(bottom, text="我的单词", command=self._open_mywords).pack(side="right")
-        ttk.Button(bottom, text="词库管理", command=self._open_dictmgr).pack(side="right", padx=8)
-        self.hint = ttk.Label(bottom, text="", foreground=_ui.ACCENT)
-        self.hint.pack(side="right", padx=(0, 12))
-        # 📌 固定主窗：置顶钉住（GoldenDict 图钉语义），方便划词/截图时对照结果；
-        # pack 在 hint 之后=排最左；窄窗时文案切短「📌」（_sync_hint_visibility）
         self.pin_btn = ttk.Button(bottom, text="📌 固定", width=8,
                                   command=self._toggle_pin)
         self.pin_btn.pack(side="right", padx=(8, 0))
-        # 窄窗底栏：随主窗尺寸隐藏/恢复热键提示（四按钮顺序不变）
+        self.hint = ttk.Label(bottom, text="", foreground=_ui.ACCENT)
+        self.hint.pack(side="right", padx=(0, 12))
+        ttk.Button(bottom, text="词库管理", command=self._open_dictmgr).pack(
+            side="right", padx=8)
+        # ☰ 工具溢出菜单：低频入口收纳（键盘可 Tab 到达，菜单内方向键选择）
+        self.tools_btn = ttk.Menubutton(bottom, text="☰ 工具", direction="above")
+        tools_menu = tk.Menu(self.tools_btn, tearoff=0, font=(_ui.FONT_FAMILY, 10))
+        tools_menu.add_command(label="我的单词", command=self._open_mywords)
+        tools_menu.add_command(label="历史", command=self._open_history)
+        tools_menu.add_command(label="快捷键", command=self._open_hotkey_cfg)
+        tools_menu.add_command(label="日志", command=self._open_log_settings)
+        self.tools_btn.configure(menu=tools_menu)
+        self.tools_btn.pack(side="right")
+        # 窄窗底栏：随主窗尺寸隐藏/恢复热键提示（固定按钮切短文案）
         self.root.bind("<Configure>", self._sync_hint_visibility)
         self._sync_hint_visibility()
         self._refresh_status()
@@ -853,8 +859,11 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             narrow = self._is_narrow_window()
             if narrow:
                 hint.pack_forget()
-            elif not hint.winfo_ismapped():
-                hint.pack(side="right", padx=(0, 12))
+            elif not hint.winfo_manager():
+                # winfo_manager() 立即反映 pack 状态（不依赖 layout 完成，
+                # winfo_ismapped() 在初始同步时机恒 0）。after=pin：side=right
+                # 链中处理顺序在 pin 之后 = 显示在「固定」按钮左侧。
+                hint.pack(side="right", padx=(0, 12), after=self.pin_btn)
         except tk.TclError:
             pass
 

@@ -97,6 +97,28 @@ try:
     check_true("欢迎页恢复", "输入单词" in a.text.get("1.0", "end"))
     a.var.set("apple")   # 恢复输入供后续断言
 
+    print("== 底栏功能入口收敛（UI-05）==")
+    import tkinter as _tk
+    check_true("工具菜单按钮存在", a.tools_btn.winfo_ismapped())
+    menu = root.nametowidget(a.tools_btn.cget("menu"))
+    check("工具菜单 4 项（我的单词/历史/快捷键/日志）", menu.index("last") + 1, 4)
+    kids = [w for w in a.pin_btn.master.winfo_children() if w.winfo_ismapped()]
+    rightmost = max(w.winfo_x() + w.winfo_width() for w in kids)
+    check_true("底栏控件不溢出窗口", rightmost <= a.pin_btn.master.winfo_width())
+    # 窄窗：hint 隐藏，功能入口仍全部可达
+    root.geometry("560x420")
+    for _ in range(10):
+        root.update()
+    check_true("窄窗 hint 隐藏", not a.hint.winfo_ismapped())
+    check_true("窄窗工具菜单可达", a.tools_btn.winfo_ismapped())
+    check_true("窄窗固定按钮可达", a.pin_btn.winfo_ismapped())
+    root.geometry("720x560")
+    for _ in range(10):
+        root.update()
+    check_true("宽窗 hint 恢复", a.hint.winfo_ismapped())
+    check_true("hint 在固定按钮左侧",
+               a.hint.winfo_x() < a.pin_btn.winfo_x())
+
     print("== 主窗四层结构（UI-03）==")
     check_true("actionbar 层存在", hasattr(a, "actionbar") and hasattr(a, "mid"))
     check_true("操作栏初始隐藏", not a._actionbar_shown)
