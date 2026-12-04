@@ -26,6 +26,19 @@
 - **划词默认键与常见截图工具冲突**：select Ctrl+Alt+Q→Ctrl+Alt+D
   （D=Dictionary）。Ctrl+Alt+Q 被多款截图/录屏软件占用，全局注册后会
   整组吞掉对方按键；Ctrl+Alt+D 无同类冲突。
+- **MDX / MDD 富文本词条呈现（对标 GoldenDict-ng / MDict 文章视图）**：
+  MDX 词条保留原始 HTML（`Entry.extra["html"]`），纯文本管线原样保留、
+  富文本失败自动回退；新增 htmlrich 渲染器（HTML 子集→tk.Text：粗斜下删、
+  sup/sub、行内样式、极简 CSS、列表/标题、块级换行，零第三方依赖，单元素
+  失败跳过、畸形 HTML 不崩）；新增 MddDict 资源包解析（图片按需读取、
+  PNG/GIF 内置解码、JPEG 可选 Pillow）；audio 模块零依赖播放（wav=winsound、
+  mp3=MCI）；`sound://` 链接点击发音、`bword://` 点击跳主窗查词；
+  `.mdx` 自动挂载同名 `.mdd`/`.css`。
+- **zip 词库包解包校验**：「已存在就跳过」会把上次解包中断留下的 0 字节
+  残片永久留住（实测 O8C.mdd 踩坑）——改为字节数与 zip 内不符即重解。
+- **MDD 头部 Encoding 空串**：MDD 普遍不写 Encoding（实测 O8C.mdd 为空），
+  `get("Encoding", "UTF-16")` 的默认值对「key 存在但为空」无效，key 索引
+  解析按 1 字节步进越界；改为空串回退 UTF-16（MDD key 按标准为 UTF-16）。
 - **划词取词失败（用户实测「按 Ctrl+Alt+D 没反应」）**：热键在 keydown 即触发，
   此刻用户手指还按着 Ctrl+Alt，立即 SendInput Ctrl+C 被目标程序当成
   Ctrl+Alt+C / Alt+C 菜单键吞掉。改为先等物理修饰键松开（每 30ms 轮询

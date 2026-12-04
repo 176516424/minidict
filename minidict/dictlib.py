@@ -486,6 +486,32 @@ class MdxDict(DictBase):
         self._block_cache: dict[int, bytes] = {}   # 块号 -> 解压后内容（小缓存）
         self._parse_header()
         self._build_index()
+        # 同目录同名资源包 / 样式表（zip 导入已解出，此前一直「备用」未用）：
+        # .mdd 存词条 HTML 引用的图片/音频/CSS 资源，富文本渲染按需读取
+        # （MddDict 是本类的资源子类，不递归挂载自身）
+        self._mdd = None
+        self.css = ""
+        if isinstance(self, MddDict):
+            return
+        base = os.path.splitext(path)[0]
+        if os.path.exists(base + ".mdd"):
+            try:
+                self._mdd = MddDict(base + ".mdd")
+            except Exception:
+                self._mdd = None
+        try:
+            with open(base + ".css", "r", encoding="utf-8", errors="replace") as f:
+                self.css = f.read()
+        except OSError:
+            pass
+
+    def resource(self, key: str) -> bytes | None:
+        """按 HTML 引用取 MDD 资源字节（图片/音频）。大小写与路径分隔符
+        不敏感（MDX 各家写法不一：/a.png、\\a.png、/Oxford8/img/a.png）。
+        无 MDD 或未命中返回 None（渲染层显示占位）。"""
+        if self._mdd is None or not key:
+            return None
+        return self._mdd.resource(key)
 
     # ----- 头部 -----
     def _parse_header(self):
@@ -500,7 +526,9 @@ class MdxDict(DictBase):
         self._version = float(self.header.get("GeneratedByEngineVersion", "1.0"))
         self._num_fmt = ">Q" if self._version >= 2.0 else ">I"
         self._num_w = 8 if self._version >= 2.0 else 4
-        enc = self.header.get("Encoding", "UTF-16").upper()
+        enc = (self.header.get("Encoding") or "UTF-16").upper()
+        # 空串视同 UTF-16（MDD 普遍留空，key 路径按标准为 UTF-16；
+        # get 默认值对「key 存在但为空」无效，实测 O8C.mdd 踩坑）
         self._enc = {"GBK": "GB18030", "GB2312": "GB18030"}.get(enc, enc)
         enc_flag = self.header.get("Encrypted", "0")
         try:
@@ -622,7 +650,9 @@ class MdxDict(DictBase):
             data_off += comp
             decomp_base += decomp
 
-    def _read_record(self, start: int, end: int) -> str:
+    def _read_record(self, start: int, end: int, raw: bool = False) -> str:
+        """读取记录：默认返回纯文本（_mdx_html_to_text 转换）；raw=True 返回
+        原始 HTML（富文本渲染用）。同一块有 _block_cache，两种取法代价一致。"""
         self._build_record_map()
         # 定位块
         bi = bisect.bisect_right(self._rec_blocks, start, key=lambda b: b[2]) - 1
@@ -632,14 +662,15 @@ class MdxDict(DictBase):
         foff, comp, dstart, dlen = self._rec_blocks[pos]
         if pos not in self._block_cache:
             self._fh.seek(foff)
-            raw = self._fh.read(comp)
-            data = self._decompress(raw, dlen)
+            raw_bytes = self._fh.read(comp)
+            data = self._decompress(raw_bytes, dlen)
             if len(self._block_cache) > 4:
                 self._block_cache.clear()
             self._block_cache[pos] = data
         data = self._block_cache[pos]
         text = data[start - dstart:min(end - dstart, dlen)].decode(self._enc, errors="replace")
-        return _mdx_html_to_text(text.strip("\x00").strip())
+        text = text.strip("\x00").strip()
+        return text if raw else _mdx_html_to_text(text)
 
     # ----- 统一接口 -----
     def lookup(self, word: str, _depth: int = 0) -> list[Entry]:
@@ -653,11 +684,13 @@ class MdxDict(DictBase):
         starts = self._index.get(w, [])
         for start in starts:
             end = self._end_for(start)
-            text = self._read_record(start, end)
+            html = self._read_record(start, end, raw=True)
+            text = _mdx_html_to_text(html)
             m = _MDX_LINK.match(text)
             if m and _depth < 3:  # 跳转词条（@@@LINK=...）
                 return self.lookup(m.group(1), _depth + 1)
-            out.append(Entry(word, text))
+            extra = {"html": html} if html and _HTML_TAG.search(html) else {}
+            out.append(Entry(word, text, extra))
         return out
 
     def _end_for(self, start: int) -> int:
@@ -818,6 +851,71 @@ class MdxDict(DictBase):
 
     def __len__(self) -> int:
         return self._num_entries
+
+
+class MddDict(MdxDict):
+    """MDD 资源包：容器格式与 MDX 完全一致，但 key 是资源路径（图片/音频/
+    CSS 等），记录区是文件原始字节而非文本。只提供按需 resource() 读取，
+    不参与查词管线（不暴露 lookup/prefix/suggest）。"""
+
+    def __init__(self, path: str, name: str | None = None):
+        super().__init__(path, name)
+        # 资源路径索引：归一化（小写、\ 与 / 统一、去前导分隔符）-> [记录偏移]
+        # MDX 各家 HTML 引用写法不一，路径与文件名两种形态都要能命中
+        self._res_index: dict[str, list[int]] = {}
+        for start, word in self._start_word.items():
+            norm = self._norm_res_key(word)
+            if norm:
+                self._res_index.setdefault(norm, []).append(start)
+                base = norm.rsplit("/", 1)[-1]
+                self._res_index.setdefault(base, []).append(start)
+
+    @staticmethod
+    def _norm_res_key(key: str) -> str:
+        return (key or "").replace("\\", "/").lstrip("/").lower().strip()
+
+    def resource(self, key: str) -> bytes | None:
+        """按 HTML 引用读取资源字节；未命中返回 None。"""
+        for probe in dict.fromkeys([self._norm_res_key(key),
+                                    self._norm_res_key(os.path.basename(key or ""))]):
+            for start in self._res_index.get(probe, []):
+                try:
+                    data = self.read_bytes(start, self._end_for(start))
+                    if data:
+                        return data
+                except Exception:
+                    continue
+        return None
+
+    def read_bytes(self, start: int, end: int) -> bytes:
+        """记录区按原始字节读取（不 decode、不去 \x00——资源是二进制）。"""
+        self._build_record_map()
+        bi = bisect.bisect_right(self._rec_blocks, start, key=lambda b: b[2]) - 1
+        if bi < 0 or not (start < self._rec_blocks[bi][2] + self._rec_blocks[bi][3]):
+            return b""
+        pos = bi
+        foff, comp, dstart, dlen = self._rec_blocks[pos]
+        if pos not in self._block_cache:
+            self._fh.seek(foff)
+            data = self._decompress(self._fh.read(comp), dlen)
+            if len(self._block_cache) > 8:
+                self._block_cache.clear()      # 图片字节大，缓存上限稍放宽
+            self._block_cache[pos] = data
+        data = self._block_cache[pos]
+        return data[start - dstart:min(end - dstart, dlen)]
+
+    # ----- 资源包不参与查词：三个查词接口全部封死 -----
+    def lookup(self, word: str, _depth: int = 0) -> list[Entry]:
+        return []
+
+    def prefix(self, word: str, limit: int = 20) -> list[str]:
+        return []
+
+    def suggest(self, word: str, limit: int = 5) -> list[str]:
+        return []
+
+    def search_zh(self, query: str, limit: int = 50) -> list[tuple[str, str]]:
+        return []
 
 
 # ---------- JSON 持久化辅助（原子写 + 损坏恢复） ----------

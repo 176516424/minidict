@@ -195,7 +195,10 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                     continue
                 os.makedirs(dest, exist_ok=True)
                 target = os.path.join(dest, base)
-                if not os.path.exists(target):
+                # 已存在但字节数不符（上次解包中断留下 0 字节残片）必须重解：
+                # 跳过逻辑会把坏文件永久留住（实测 O8C.mdd 踩坑）
+                if not os.path.exists(target) or \
+                        os.path.getsize(target) != info.file_size:
                     with z.open(info) as src, open(target, "wb") as f:
                         shutil.copyfileobj(src, f)
                 if ext in (".mdx", ".ifo"):
@@ -1363,7 +1366,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                 self._insert_hr("sep")
             # 词库名由词条渲染层承载：Oxford 跟在词头行，非 Oxford 仍单独一行
             for e in entries:
-                self._insert_entry(e.definition, dname)
+                self._insert_entry(e.definition, dname, e)
                 self.text.insert("end", "\n")
         self._qlog_finish(word, self._query_kind(word), True,
                           sum(len(entries) for _d, entries in results),

@@ -127,10 +127,15 @@ class RenderMixin:
             return cls._TAIL_REPEAT.sub("", line).rstrip()
         return line
 
-    def _insert_entry(self, defi: str, dname: str = ""):
-        """词条渲染分发：Oxford 扁平条目走分层解析，其余走逐行渲染。
-        来源标记行（(O8C) 等）先剥离：与词库名相同直接吞掉（节标题已表达），
-        不同则渲染为灰色小标签，绝不让它挡住分层路径。"""
+    def _insert_entry(self, defi: str, dname: str = "", entry=None):
+        """词条渲染分发：MDX 词条优先富文本（HTML 文章视图，失败/无产出
+        自动回退）；其余走纯文本分层渲染。Oxford 扁平条目走分层解析，
+        其余走逐行渲染。来源标记行（(O8C) 等）先剥离：与词库名相同直接
+        吞掉（节标题已表达），不同则渲染为灰色小标签。"""
+        if entry is not None:
+            html = (getattr(entry, "extra", None) or {}).get("html")
+            if html and self._insert_rich_entry(html, dname):
+                return
         src, defi = self._split_source_marker(defi)
         oxford = self._is_oxford_entry(defi)
         # 词库名：Oxford 条目由词头行承载；非 Oxford 条目仍需保留，不能丢
@@ -142,6 +147,42 @@ class RenderMixin:
             self._insert_oxford_definition(defi, dname)
         else:
             self._insert_definition(defi)
+
+    def _insert_rich_entry(self, html: str, dname: str) -> bool:
+        """MDX 词条富文本渲染（HTML 子集 + MDD 图片/音频 + 同名 CSS）。
+
+        从 _active_dicts 里按名取 dict 挂资源与样式表；任何异常/零产出
+        返回 False，调用方回退纯文本管线（兼容现有设计的关键路径）。"""
+        if not hasattr(self, "text"):
+            return False
+        d = None
+        try:
+            for cand in self._active_dicts():
+                if cand.name == dname:
+                    d = cand
+                    break
+        except Exception:
+            d = None
+        resolver = getattr(d, "resource", None) if d is not None else None
+        css = getattr(d, "css", "") or ""
+        from minidict import audio as _audio
+        from minidict import htmlrich as _hr
+        try:
+            if dname:
+                self.text.insert("end", f"〔{dname}〕\n", "dict")
+
+            def _goto(word: str):
+                """bword:// 跳转：回主窗查词（复用句视图的 _goto_word 语义）。"""
+                goto = getattr(self, "_goto_word", None)
+                if goto:
+                    goto(word)
+
+            produced = _hr.render_html(self.text, html, resolver=resolver,
+                                       css=css, play_fn=_audio.play,
+                                       lookup_fn=_goto)
+        except Exception:
+            return False
+        return bool(produced)
 
     def _insert_headword(self, hw: str):
         """词头渲染：间隔点用次要色（cre·den·tial）。"""
