@@ -7,7 +7,7 @@
 
 ## 一句话结论
 
-欧路的竞争力集中在 **词库引擎（EuDataBase，1949 个方法）+ 多格式导入（MDX/StarDict/Babylon/Eudb）+ 学习闭环（生词本/分类/单词卡）**；MiniDict 已覆盖「查词 + 导入 + 生词本」骨架，差距最大且值得跟进的三项是：**MDX 格式支持、词形还原（查 running 找到 run）、查词历史**。屏幕取词、云同步、在线 TTS 建议不采纳。
+欧路的竞争力集中在 **词库引擎（EuDataBase，1949 个方法）+ 多格式导入（MDX/StarDict/Babylon/Eudb）+ 学习闭环（生词本/分类/单词卡）**；MiniDict 已覆盖「查词 + 导入 + 生词本」骨架，原评估的三项差距——**MDX 格式支持、词形还原（查 running 找到 run）、查词历史**——均已落地（MDX/MDD 含富文本文章视图与资源渲染；词形还原为净室 AffixMgr + 真实 en_US 词缀数据验证；历史为 history.json + queries.db 行为日志）。屏幕取词也已实现（离线 OCR 路线）；云同步、在线 TTS 仍不采纳。
 
 ## 欧路架构地图（符号证据）
 
@@ -29,7 +29,7 @@
 
 ## MiniDict 现状对照
 
-MiniDict（本仓库 master）已实现：查词（前缀提示）、结构化释义渲染、CSV/TSV/JSON/TXT/StarDict 导入、词库管理器（启用/停用/移除，持久化）、我的单词（收藏/列表/持久化）、中→英反查（`search_zh`）、Windows SAPI 发音。
+MiniDict（本仓库 main，18 模块约 7,900 行）已实现：查词（归一化/通配/前缀提示）、MDX/MDD 导入与富文本文章视图（Tkhtml3 内核 + 自研子集渲染双引擎、MDD 图片/音频资源）、StarDict/CSV/TSV/JSON/TXT 导入、词形还原（净室 AffixMgr）、拼写建议、词库管理器（启用/停用/移除，持久化）、我的单词、中→英反查（`search_zh`）、Windows SAPI 发音、划词查词（Ctrl+Alt+D 气泡）、截图取词（RapidOCR 离线）、离线译文层（`offline_mt`）、查询行为日志（`queries.db`）。
 
 ## 评估结论（按优先级）
 
@@ -78,7 +78,8 @@ MiniDict（本仓库 master）已实现：查词（前缀提示）、结构化�
 
 ## 建议路线图（MiniDict v0.3）
 
-1. **P0 四项**：MDX 导入 → 词形还原 → 查词历史 → 拼写建议（均为纯标准库可实现，预计不新增第三方依赖）
+1. **P0 四项**：MDX 导入 → 词形还原 → 查词历史 → 拼写建议 —— ✅ 全部落地
+   （MDX 含 MDD 资源与富文本；拼写建议用 RapidFuzz/difflib 轻量实现）
 2. P0 落地后再评估 P1（先做生词导出 CSV）
 3. 保持原则：不触碰 Eudb 专有格式、不引入网络依赖、不复制欧路代码
 

@@ -9,11 +9,12 @@ send_ctrl_c 只断言 INPUT 结构正确（sizeof==40 on x64），不真发按�
 零第三方依赖；需要带 tkinter 的 Python（Windows 用 C:\\Python312\\python.exe）。
 """
 import ctypes
+import os
 import sys
 import time
 import tkinter as tk
 
-sys.path.insert(0, r"G:\code\minidict")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from minidict import hotkeys as hkmod
 

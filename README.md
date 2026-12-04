@@ -43,15 +43,13 @@ python -m minidict word      # 打开并直接查 word
 
 ### 2. 导入词库（首次必做）
 
-MiniDict **不随仓库分发任何词库文件**（词条内容有版权）。开箱只有 107 词示例库
-`assets/builtin.csv`。要获得完整的牛津双解体验：
+MiniDict **不随仓库分发任何词库文件**（词条内容有版权），也没有官方推荐
+下载源——请使用你自己合法获得的 MDX 资源：
 
-> **Oxford_mdict 下载仓库（占位，待维护者填写实际地址）：**
-> `<<OXFORD_MDICT_GIT_URL>>`
-
-1. 从上面的 Git 地址下载/克隆 `Oxford_mdict` 词库包（通常含 `.mdx` + `.mdd`）；
+1. 准备 `.mdx` 词条文件（如 Oxford 双解等，通常还带 `.mdd` 资源包，
+   可一并打成 `.zip`）；
 2. 主窗右下角点「词库管理 → 导入词库」，选择 `.mdx` 或包含词库的 `.zip`
-   （zip 会自动解包并逐个导入）；
+   （zip 会自动解包并逐个导入，`.mdd`/`.css` 资源一并解出供富文本渲染）；
 3. 勾选启用即可查询。词库路径与 SHA-256 记在 `dicts.json`，下次启动自动加载。
 
 请遵守词库自身的许可证与版权要求；MiniDict 只在本机读取，不上传任何词条内容。
@@ -384,11 +382,13 @@ python tests/test_tips.py          # 输入联想（需图形环境）
 python tests/test_ocr.py           # OCR 查词链路（需图形环境 + OCR 运行库）
 ```
 
-最近一轮结果：**504 项通过、0 失败**（affix 29 / assembly 109 / dictlib 23 /
-htmlrich 51 / hotkeys 50 / logprivacy 18 / offline_mt 23 / ocr_vendor 24 /
-optional 26 / querylog 49 / richweb 27 / select 65 / snip_popup 34），
+最近一轮结果：**544 项通过、0 失败**（affix 29 / assembly 109 / dictlib 23 /
+htmlrich 56 / hotkeys 50 / logprivacy 18 / offline_mt 23 / ocr_vendor 24 /
+optional 26 / querylog 49 / richweb 27 / select 65 / snip_popup 34 / tips 11），
 GUI 冒烟通过。
-CI 在 Windows + Python 3.11 / 3.12 / 3.13 上逐个运行零依赖测试套件。
+CI 在 Windows + Python 3.11 / 3.12 / 3.13 上逐个运行零依赖测试套件——
+覆盖上表 14 个套件中的 13 个（`test_ocr_vendor` 依赖不入库的 vendor
+wheels 跳过；`test_richweb` 无 Tkhtml 时自动只跑纯逻辑段）。
 
 ### 项目结构
 
@@ -426,7 +426,8 @@ clone 后直接双击启动器即可运行。
 
 ## 许可与免责
 
-- 本项目代码为净室实现，不含任何第三方软件代码。
+- 本项目代码以 [MIT License](LICENSE) 开源；净室实现，不含任何第三方软件代码。
 - **不分发任何词库文件**：Oxford_mdict 等词库的词条内容版权归其权利人所有，
-  请从合法来源获取并遵守对应许可证；MiniDict 仅在本机读取用户自备的词库。
+  不在 MIT 覆盖范围内；请从合法来源获取并遵守对应许可证，MiniDict 仅在
+  本机读取用户自备的词库。
 - OCR / 翻译运行库与模型的许可证见 `vendor/mt/NOTICE.md` 及相关 Release 说明。

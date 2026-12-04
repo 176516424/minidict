@@ -233,6 +233,51 @@ check_true("display:block 闭标签换行",
            "\n" in text.get("1.0", "end-1c"))
 check_true("嵌套 span 内容保留", "inner" in text.get("1.0", "end"))
 
+print("== 链接 tag 缓存：同样式不同目标不得复用 ==")
+# 回归：tag 缓存键只含样式时，两个同样式链接复用同一 tag，第二个的
+# tag_bind 覆盖第一个的点击绑定（点 dog 会跳 cat）。缓存键含链接目标后
+# 必须分化为两个 tag，各自带 Button-1 绑定。
+text.delete("1.0", "end")
+hr.render_html(text, '<p><a href="bword://dog">dog</a> '
+                     '<a href="bword://cat">cat</a></p>',
+               lookup_fn=lambda w: None)
+
+
+def _has_click(t):
+    """tk.Text.tag_bind 的 tkinter 包装要求传 func，查询走 Tcl 直调。"""
+    return bool(str(text.tk.call(text._w, "tag", "bind", t, "<Button-1>")))
+
+
+def _link_tags_at(word):
+    """word 处带 <Button-1> 绑定的链接 tag（排除同区间的段落样式 tag）。"""
+    idx = text.search(word, "1.0", "end")
+    return sorted(t for t in text.tag_names(idx)
+                  if t.startswith("rich") and _has_click(t))
+
+
+dog_tags = _link_tags_at("dog")
+cat_tags = _link_tags_at("cat")
+check("dog 链接专用 tag 唯一", len(dog_tags), 1)
+check("cat 链接专用 tag 唯一", len(cat_tags), 1)
+check_true("dog 与 cat 命中不同链接 tag",
+           bool(dog_tags and cat_tags) and dog_tags != cat_tags)
+
+text.delete("1.0", "end")
+hr.render_html(text, '<p><a href="sound://a/one.mp3">one</a> '
+                     '<a href="sound://a/two.mp3">two</a></p>')
+one_tags = _link_tags_at("one")
+two_tags = _link_tags_at("two")
+check_true("两个同样式音频链接 tag 分化",
+           bool(one_tags and two_tags) and one_tags != two_tags)
+
+# 同一链接内文本与图片按钮命中同一绑定 tag（<a><img></a> 音频按钮场景）
+text.delete("1.0", "end")
+hr.render_html(text, '<a href="sound://a/x.mp3">play</a>')
+idx = text.search("play", "1.0", "end")
+rich = [t for t in text.tag_names(idx)
+        if t.startswith("rich") and _has_click(t)]
+check_true("链接文本绑定了点击行为", len(rich) == 1)
+
 root.destroy()
 
 print(f"\n{PASS} passed, {FAIL} failed")

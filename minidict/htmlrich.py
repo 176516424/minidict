@@ -117,6 +117,12 @@ class _Sink:
         for s in self.stack:
             merged.update({k: v for k, v in s.items()
                            if v is not None and not k.startswith("_")})
+        # 链接激活期间注入目标指纹：tag 缓存键必须区分链接目标——否则两个
+        # 同样式链接复用同一个 tag，后者的 tag_bind 会覆盖前者的点击绑定
+        # （Tk 同 tag 同序列是替换语义），点第一个链接会触发第二个的行为
+        pl = getattr(self, "_pending_link", None)
+        if pl and pl[0] != "none":
+            merged["_link_key"] = pl
         return merged
 
     def _tag_for(self, style: dict) -> str | None:
@@ -229,7 +235,6 @@ class _Sink:
             if tag:
                 idx = self.text.index("end-1c")       # 图片占 1 字符位
                 self.text.tag_add(tag, idx)
-                self.text.tag_add("richlink", idx)
             self.output = True
             self._at_bol = False
         except Exception:

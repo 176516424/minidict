@@ -32,26 +32,36 @@ def check_true(name, cond):
 from minidict import richweb
 
 print("== available ==")
-check("tkinterweb + Tkhtml 二进制可用", richweb.available(), True)
-# 二次调用走缓存
-check("available 幂等", richweb.available(), True)
+HAVE_TKHTML = richweb.available()
+if HAVE_TKHTML:
+    check("tkinterweb + Tkhtml 二进制可用", True, True)
+    # 二次调用走缓存
+    check("available 幂等", richweb.available(), True)
+else:
+    # CI 无 vendor/wheels：Tkhtml 相关渲染段跳过，纯逻辑段照跑
+    print("  跳过：Tkhtml 不可用（无 vendor wheels），只跑纯逻辑段")
+    check_true("available 幂等（连续两次一致）",
+               richweb.available() == richweb.available())
 
 import tkinter as tk
 root = tk.Tk()
 root.withdraw()
 
 print("== 渲染基础 ==")
-f = richweb.create(root, resolver=None, on_sound=lambda p: None,
-                   on_lookup=lambda w: None)
-check_true("create 返回 HtmlFrame", f is not None)
-richweb.load_html(f, '<html><body><p>hello <b>rich</b> world</p></body></html>')
-import time
-for _ in range(20):
-    root.update(); time.sleep(0.03)
-check_true("HTML 渲染产出内容尺寸",
-           f.winfo_reqwidth() > 50 and f.winfo_reqheight() > 10)
-check_true("load_html 后 base_url 生效",
-           (f.base_url or "").startswith("http://minidict.local"))
+if not HAVE_TKHTML:
+    print("  跳过：需要 Tkhtml")
+else:
+    f = richweb.create(root, resolver=None, on_sound=lambda p: None,
+                       on_lookup=lambda w: None)
+    check_true("create 返回 HtmlFrame", f is not None)
+    richweb.load_html(f, '<html><body><p>hello <b>rich</b> world</p></body></html>')
+    import time
+    for _ in range(20):
+        root.update(); time.sleep(0.03)
+    check_true("HTML 渲染产出内容尺寸",
+               f.winfo_reqwidth() > 50 and f.winfo_reqheight() > 10)
+    check_true("load_html 后 base_url 生效",
+               (f.base_url or "").startswith("http://minidict.local"))
 
 print("== 资源解析（request_func 拦截） ==")
 HITS = {}
@@ -71,16 +81,19 @@ def _resolver(path):
     return None
 
 f2 = richweb.create(root, resolver=_resolver,
-                    on_sound=lambda p: None, on_lookup=lambda w: None)
-richweb.load_html(f2, '<html><head><link rel="stylesheet" href="O8C.css">'
-                      '</head><body><img src="uk_pron.png">'
-                      '<span class="h">god·dam</span></body></html>')
-for _ in range(25):
-    root.update(); time.sleep(0.03)
-check_true("CSS 请求经 request_func 命中 resolver",
-           any(k.lower().endswith(".css") for k in HITS))
-check_true("图片请求经 request_func 命中 resolver",
-           any(k.lower().endswith(".png") for k in HITS))
+                    on_sound=lambda p: None, on_lookup=lambda w: None) if HAVE_TKHTML else None
+if HAVE_TKHTML:
+    richweb.load_html(f2, '<html><head><link rel="stylesheet" href="O8C.css">'
+                          '</head><body><img src="uk_pron.png">'
+                          '<span class="h">god·dam</span></body></html>')
+    for _ in range(25):
+        root.update(); time.sleep(0.03)
+    check_true("CSS 请求经 request_func 命中 resolver",
+               any(k.lower().endswith(".css") for k in HITS))
+    check_true("图片请求经 request_func 命中 resolver",
+               any(k.lower().endswith(".png") for k in HITS))
+else:
+    print("  跳过：request_func 真实渲染段（需要 Tkhtml）")
 # 锚点剥离与文本/二进制返回类型：直测 resolve_resource
 check("锚点剥离命中", richweb.resolve_resource("http://minidict.local/a.css#frag",
                                                lambda p: b"x" if p == "a.css" else None),
@@ -141,9 +154,12 @@ class _D:
         return b"fake"
 
 html = '<html><body><span class="h">god·dam</span><span display="block">sense</span></body></html>'
-ok = _insert_rich(html, "FAKE", _D())
-check_true("① Tkhtml 引擎渲染成功", ok)
-check("rich frames 记录", len(R._rich_frames), 1)
+if HAVE_TKHTML:
+    ok = _insert_rich(html, "FAKE", _D())
+    check_true("① Tkhtml 引擎渲染成功", ok)
+    check("rich frames 记录", len(R._rich_frames), 1)
+else:
+    print("  跳过：① Tkhtml 引擎段（需要 Tkhtml）")
 
 # 清理
 for f in R._rich_frames:

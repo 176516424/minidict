@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-if not os.environ.get("DISPLAY"):
+if sys.platform != "win32" and not os.environ.get("DISPLAY"):
     print("[跳过] 无图形环境（DISPLAY 未设置），联想 UI 测试需要 Xvfb")
     sys.exit(0)
 
