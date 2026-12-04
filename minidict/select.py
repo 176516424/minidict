@@ -1,20 +1,24 @@
 # -*- coding: utf-8 -*-
-"""划词查词：在任意程序里选中文字 → 按全局快捷键（默认 Ctrl+Q）→ MiniDict 查词。
+"""划词查词：在任意程序里选中文字 → 按全局快捷键（默认 Ctrl+Alt+D）→ MiniDict 查词。
 
 实现方式（零第三方依赖，与 snip/hotkeys 同一纪律）：
-1. 记录当前剪贴板文本（可能为空 / 非文本）；
-2. ctypes SendInput 模拟 Ctrl+C，让目标程序把选中内容复制进剪贴板；
-3. 主线程 after() 轮询（每 100ms，至多 1.2s）等剪贴板文本变化；
-4. 取到文本后立即恢复原剪贴板内容（只恢复文本格式：图片/文件等
+1. 记录当前剪贴板文本与序列号（GetClipboardSequenceNumber，可能为空 / 非文本）；
+2. 等物理修饰键（Ctrl/Alt/Shift/Win）松开——热键在 keydown 即触发，此刻用户
+   手指多半还按着组合键，立即 SendInput Ctrl+C 会被目标程序当成
+   Ctrl+Alt+C / Alt+C 菜单键吞掉（实测踩坑，划词「没反应」的主因）；
+3. ctypes SendInput 模拟 Ctrl+C，让目标程序把选中内容复制进剪贴板；
+4. 主线程 after() 轮询（每 100ms，至多 1.2s）等剪贴板变化：文本不同、
+   或序列号变化（同文本重新复制也可识别）即视为取词成功；
+5. 取到文本后立即恢复原剪贴板内容（只恢复文本格式：图片/文件等
    一旦被目标程序的复制覆盖，任何工具都无法凭空还原，见 README 局限性）；
-5. 文本进查词管线：短文本直接查（含短语整体查询），长句进句子视图。
+6. 文本进查词管线：短文本直接查（含短语整体查询），长句进句子视图。
 
 与截图取词（snip）的差异：不隐藏主窗、无 OCR、无选区弹窗；
 查完把主窗提到前台让用户直接看结果（对标 Lingoes「光标翻译」的交互结果）。
 
 已知局限（有意取舍，见 README）：
 - 目标程序必须响应 Ctrl+C 复制（极少数终端 / 只读查看器不支持）；
-- 选中的文本与剪贴板原有文本完全相同时无法区分「已复制」，按未取到处理；
+- 目标程序以管理员权限运行而 MiniDict 不是时，SendInput 被 UIPI 拦截，取不到；
 - 触发即模拟复制，用户的剪贴板历史工具会看到一次额外复制事件。
 """
 import ctypes
@@ -27,6 +31,9 @@ from minidict.dictlib import HAS_CJK
 # 轮询参数：目标程序响应 Ctrl+C 通常 <300ms，留到 1.2s 兜底慢程序
 _POLL_MS = 100
 _POLL_DEADLINE_MS = 1200
+# 等物理修饰键松开：热键 keydown 即触发，人手松键通常 <200ms，600ms 兜底
+_MODS_POLL_MS = 30
+_MODS_WAIT_MS = 600
 
 
 def _win_input_structs():
@@ -100,6 +107,36 @@ def send_ctrl_c() -> bool:
         return False
 
 
+# 触发热键时用户手指还按着的修饰键——不等到松开就发 Ctrl+C，
+# 目标程序收到的是 Ctrl+Alt+C / Alt+C（菜单助记键），复制不会发生
+_MOD_VKS = (0x11, 0x12, 0x10, 0x5B, 0x5C)  # Ctrl, Alt, Shift, LWin, RWin
+
+
+def mods_held() -> bool:
+    """任一物理修饰键（Ctrl/Alt/Shift/Win）仍被按住时为 True（仅 Windows）。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        return any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in _MOD_VKS)
+    except Exception:
+        return False
+
+
+def clipboard_seq() -> int | None:
+    """当前剪贴板序列号（每次写剪贴板单调 +1）；非 Windows / 失败返回 None。
+
+    用途：选中文本与剪贴板原有文本相同时，文本对比无法区分「已复制」，
+    序列号变化即可精确判定目标程序确实执行了复制。
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        return ctypes.windll.user32.GetClipboardSequenceNumber()
+    except Exception:
+        return None
+
+
 def classify(text: str) -> tuple[str, str]:
     """把选中文本分流为 (模式, 查询对象)。
 
@@ -126,11 +163,23 @@ class SelectMixin:
             self.msg.config(text="正在划词，请稍候…", foreground="#b14500")
             return
         self._select_inflight = 1
-        # 记录原剪贴板文本（只记文本；非文本内容不触碰、不破坏）
+        # 记录原剪贴板文本与序列号（只记文本；非文本内容不触碰、不破坏）
         try:
             self._select_prev_clip: str | None = self.root.clipboard_get()
         except Exception:
             self._select_prev_clip = None
+        self._select_prev_seq = clipboard_seq()
+        self._select_wait_ms = 0
+        self._select_send_when_ready()
+
+    def _select_send_when_ready(self):
+        """等物理修饰键松开后再模拟 Ctrl+C（_select_wait_ms 兜底，不永久等待）。"""
+        if getattr(self, "_select_inflight", 0) <= 0:
+            return
+        if mods_held() and self._select_wait_ms < _MODS_WAIT_MS:
+            self._select_wait_ms += _MODS_POLL_MS
+            self.root.after(_MODS_POLL_MS, self._select_send_when_ready)
+            return
         if not send_ctrl_c():
             self._select_inflight = 0
             self._select_show("当前平台不支持划词（仅 Windows）", ok=False)
@@ -149,10 +198,14 @@ class SelectMixin:
             return None
 
     def _select_poll(self):
-        """等目标程序把选中文字写进剪贴板；变化即用，超时即报。"""
+        """等目标程序把选中文字写进剪贴板；文本变化或序列号变化即用，超时即报。"""
         cur = self._select_read_clip()
         prev = getattr(self, "_select_prev_clip", None)
-        changed = cur is not None and cur.strip() and cur != prev
+        prev_seq = getattr(self, "_select_prev_seq", None)
+        seq = clipboard_seq()
+        # 同文本重新复制（cur==prev）时靠序列号判定「确实复制过」
+        seq_changed = (seq is not None and prev_seq is not None and seq != prev_seq)
+        changed = cur is not None and cur.strip() and (cur != prev or seq_changed)
         if changed:
             text = cur.strip()
             self._select_restore()
@@ -163,7 +216,7 @@ class SelectMixin:
         if self._select_deadline >= _POLL_DEADLINE_MS:
             self._select_inflight = 0
             self._select_show("未取到选中文本（目标程序可能不支持 Ctrl+C 复制，"
-                              "或选区与剪贴板内容相同）", ok=False)
+                              "或以管理员权限运行）", ok=False)
             return
         self.root.after(_POLL_MS, self._select_poll)
 

@@ -505,7 +505,8 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
 
     def _setup_hotkeys(self):
         """应用内快捷键（全平台）+ 全局热键（Windows，零依赖 ctypes）。
-        热键来自 hotkeys.json 用户配置（默认 snip=Ctrl+Alt+S、show=Ctrl+Alt+M）。"""
+        热键来自 hotkeys.json 用户配置（默认 snip=Ctrl+Alt+S、show=Ctrl+Alt+M、
+        select=Ctrl+Alt+D）。"""
         from minidict import hotkeys as hkmod
         self._pre_snip_visible = True
         self.hotkeys = None

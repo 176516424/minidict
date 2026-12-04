@@ -56,6 +56,10 @@ if hasattr(selmod, "_win_input_structs"):
     _I, _K = selmod._win_input_structs()
     check("真实 INPUT 结构字节数 == SendInput 规格",
           ctypes.sizeof(_I), selmod.INPUT_SIZE)
+check_true("mods_held 可导入", hasattr(selmod, "mods_held"))
+if sys.platform == "win32":
+    seq0 = selmod.clipboard_seq()
+    check_true("clipboard_seq 返回正整数", isinstance(seq0, int) and seq0 > 0)
 
 # ---------- 3. 词/句分流 ----------
 
@@ -164,6 +168,58 @@ if has_gui:
     check("短语整体进输入框", app.var.get(), "on hold")
     got = pump(8.0, lambda: "hold" in app.text.get("1.0", "end").lower())
     check_true("短语查询结果渲染", "hold" in app.text.get("1.0", "end").lower())
+
+    # 4h. 修饰键按住时延迟发送（真实链路主因回归：Ctrl+Alt+D 松键前发 Ctrl+C
+    #     会被目标程序当成 Ctrl+Alt+C / Alt+C 吞掉）
+    sent = []
+    _real_mods, _real_send = selmod.mods_held, selmod.send_ctrl_c
+    selmod.mods_held = lambda: True
+    selmod.send_ctrl_c = lambda: sent.append(1) or False   # 桩：不真发键
+    app._select_inflight = 0
+    app._select_grab()
+    pump(0.15, lambda: len(sent) > 0)
+    check("修饰键按住时不发送", len(sent), 0)
+    check_true("延迟期间保持 inflight", app._select_inflight == 1)
+    selmod.mods_held = lambda: False
+    pump(1.0, lambda: len(sent) > 0)
+    check_true("修饰键松开后发送", len(sent) == 1)
+    check_true("桩返回 False 走失败路径", app._select_inflight == 0)
+
+    # 4i. 兜底：修饰键一直按着也不永久等待（600ms 后仍发送）
+    selmod.mods_held = lambda: True
+    sent.clear()
+    app._select_inflight = 0
+    app._select_grab()
+    pump(2.0, lambda: len(sent) > 0)
+    check_true("等待超时兜底发送", len(sent) == 1)
+    check_true("兜底后重入复位", app._select_inflight == 0)
+    selmod.mods_held, selmod.send_ctrl_c = _real_mods, _real_send
+
+    # 4j. 同文本重新复制：文本对比无法区分，靠剪贴板序列号判定
+    seq_old = selmod.clipboard_seq()
+    root.clipboard_clear()
+    root.clipboard_append("dictionary")   # 与 prev 相同的文本，但序列号 +1
+    root.update()
+    app._select_inflight = 1
+    app._select_prev_clip = "dictionary"
+    app._select_prev_seq = seq_old
+    app._select_deadline = 0
+    app._select_poll()
+    check("同文本+序列号变化仍取词", app.var.get(), "dictionary")
+    check_true("同文本路径重入复位", app._select_inflight == 0)
+
+    # 4k. 序列号不变且文本相同：维持超时（未复制）
+    root.clipboard_clear()
+    root.clipboard_append("KEEPME")
+    root.update()
+    app._select_inflight = 1
+    app._select_prev_clip = "KEEPME"
+    app._select_prev_seq = selmod.clipboard_seq()
+    app._select_deadline = 0
+    app._select_poll()
+    got = pump(6.0, lambda: "未取到" in app.msg.cget("text"))
+    check_true("同文本无序列号变化仍超时", "未取到" in app.msg.cget("text"))
+    check_true("超时路径重入复位", app._select_inflight == 0)
 
     root.destroy()
 
