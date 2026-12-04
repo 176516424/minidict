@@ -341,6 +341,17 @@ class _Parser(HTMLParser):
             s.newline()
             style["_block"] = True
 
+        # Oxford 词性标签（verb/noun/adj 等短标签，常带背景色）：强制换行并加粗，
+        # 避免红色方块贴在一起或错位。常见 class：pos / gram / label / fayin 等
+        pos_like = any(c in ("pos", "gram", "label", "posg", "inflections") or
+                       c in ("verb", "noun", "adjective", "adverb") for c in classes)
+        if pos_like or (style.get("bg") and tag in ("span", "div", "b", "i") and
+                        len(attrs.get("class", "")) < 20):
+            if not s._at_bol:
+                s.newline()
+            style["bold"] = True
+            style["_block"] = True
+
         if tag in ("b", "strong"):
             style["bold"] = True
         elif tag in ("i", "em", "var", "cite"):
