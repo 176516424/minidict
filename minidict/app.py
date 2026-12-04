@@ -136,12 +136,15 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self.entry.focus_set()
 
     def _report_callback_exception(self, exc, val, tb):
-        """Tk 回调异常兜底：完整堆栈落盘；主窗若已隐藏则拉回，避免「假退出」。"""
+        """Tk 回调异常兜底：完整堆栈落盘；主窗若已隐藏则拉回，避免「假退出」；
+        给用户一条不含堆栈的可行动提示（UI-08：错误不裸奔）。"""
         from minidict import sniplog
         sniplog.dump("".join(traceback.format_exception(exc, val, tb)))
         try:
             if self.root.state() == "withdrawn":
                 self.root.deiconify()
+            self.msg.config(text="操作出错：详情已写入 logs/ 日志，功能仍可继续使用",
+                            foreground=_ui.DANGER)
         except Exception:
             pass
 
@@ -1327,6 +1330,19 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         """查 word 并渲染结果；clear=False 时不清屏（句子模式下接在句视图后面）。"""
         import time as _time
         _qlog_t0 = _time.perf_counter()
+        # 词库不可用状态（UI-08）：无已启用词库时给明确指引，而不是
+        # 对任何输入都报「未找到」让用户以为查不到这个词
+        if not self._active_dicts():
+            if clear:
+                self.text.delete("1.0", "end")
+            self.current_word = ""
+            self._update_star()
+            self._hide_actionbar()
+            self.text.insert("end", "还没有可用的词库\n", "head")
+            self.text.insert("end", "点底栏「词库管理」导入 .mdx / .csv 词库；"
+                                    "或先把词库勾选为启用。\n", "welcome_tip")
+            self._qlog_finish(word, "miss", False, 0, [], _qlog_t0)
+            return
         # 查找顺序（借鉴欧路：显示词库吃词根，Hunspell 词缀库兜底）：
         # 1) 显示词库直查  2) 词缀引擎还原词根后回查显示词库
         # 3) 盲拆规则兜底  4) 词缀库自身的词形还原/词族展示
@@ -1429,6 +1445,11 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                 self.text.insert("end", "反查无命中，换一个词试试\n", "miss")
             else:
                 self.text.insert("end", f"未找到 “{word}”\n\n", "miss")
+                self.text.insert(
+                    "end",
+                    "检查拼写或试试原形（单数/原形/现在时）；"
+                    "也可到「词库管理」确认需要的词库已启用。\n", "dict")
+                self.text.insert("end", "\n", "dict")
             self._hide_actionbar()   # 无结果：词条动作层随状态隐藏（UI-06）
             # 拼写建议（借鉴欧路 SuggestMgr：编辑距离近似）+ 前缀提示
             sugg: list[str] = []

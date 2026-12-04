@@ -389,6 +389,26 @@ try:
     finally:
         a._pos_cache = pos_cache_saved
 
+    print("== 状态反馈补齐（UI-08）==")
+    # 空词库：明确指引而非「未找到」
+    saved_dicts = a.dicts
+    a.dicts = []
+    try:
+        a.var.set("apple")
+        a._do_search()
+        out = a.text.get("1.0", "end")
+        check_true("空词库给明确标题", "还没有可用的词库" in out)
+        check_true("空词库给行动指引", "词库管理" in out)
+        check_true("空词库不误报未找到", "未找到" not in out)
+    finally:
+        a.dicts = saved_dicts
+    # 无建议的未命中：给下一步动作
+    a.var.set("zzzqqq")
+    a._do_search()
+    out = a.text.get("1.0", "end")
+    check_true("未命中给下一步动作提示", "检查拼写" in out)
+    check_true("操作栏随未命中隐藏", not a._actionbar_shown)
+
     print("== 词条动作抽离到操作栏（UI-06）==")
     a.current_word = "studies"
     a.text.delete("1.0", "end")
