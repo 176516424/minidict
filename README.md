@@ -376,15 +376,18 @@ python tests/test_dictlib.py       # 词库解析细节
 python tests/test_hotkeys.py       # 热键绑定、队列分发、截图恢复
 python tests/test_offline_mt.py    # 双向离线译文层降级与并列渲染（假翻译器）
 python tests/test_ocr_vendor.py    # vendor wheel 选包矩阵 / 解压 / 导入
-python tests/test_querylog.py      # SQLite 查询行为日志
+python tests/test_querylog.py      # SQLite 查询行为日志（含 CSV 公式注入转义）
+python tests/test_logprivacy.py    # 划词/截图日志隐私开关与清理入口
 python tests/test_optional.py      # 可选库加载与缺库降级
 python tests/test_snip_popup.py    # 取词弹窗（需图形环境）
 python tests/test_tips.py          # 输入联想（需图形环境）
 python tests/test_ocr.py           # OCR 查词链路（需图形环境 + OCR 运行库）
 ```
 
-最近一轮结果：**281 项通过、0 失败**（affix 29 / assembly 88 / dictlib 15 / hotkeys 38 /
-offline_mt 23 / ocr_vendor 24 / querylog 38 / optional 26），GUI 冒烟通过。
+最近一轮结果：**504 项通过、0 失败**（affix 29 / assembly 109 / dictlib 23 /
+htmlrich 51 / hotkeys 50 / logprivacy 18 / offline_mt 23 / ocr_vendor 24 /
+optional 26 / querylog 49 / richweb 27 / select 65 / snip_popup 34），
+GUI 冒烟通过。
 CI 在 Windows + Python 3.11 / 3.12 / 3.13 上逐个运行零依赖测试套件。
 
 ### 项目结构

@@ -3,6 +3,7 @@
 
 运行：DISPLAY=:99 python3 tests/test_snip_popup.py
 """
+import json
 import os
 import sys
 import time
@@ -154,6 +155,51 @@ while time.time() < end and pop5.winfo_exists():
     root.update()
     time.sleep(0.1)
 check("15s 后自动关闭", pop5.winfo_exists(), False)
+
+print("== 小选区收尾恢复主窗 ==")
+# 此前 <4px 选区分支只清理状态不恢复主窗，用户误以为程序退出
+app.root.withdraw()
+root.update()
+app._pre_snip_visible = True
+app._snip_inflight = 1
+app._snip_screen_img = "fake-snapshot"
+app._snip_too_small()
+root.update()
+check("主窗恢复可见", app.root.state() != "withdrawn", True)
+check("inflight 清零", app._snip_inflight, 0)
+check("快照引用清理", getattr(app, "_snip_screen_img", None), None)
+
+print("== 本地日志隐私设置 ==")
+from minidict import sellog, sniplog
+settings_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "settings.json")
+if os.path.exists(settings_path):
+    os.rename(settings_path, settings_path + ".bak-test")
+try:
+    win = app._open_log_settings()
+    root.update()
+    check_true("对话框创建", win.winfo_exists())
+    check("默认开详细日志", sellog.is_enabled(), True)
+    check("sniplog 默认开", sniplog.is_enabled(), True)
+    app._detail_log_var.set(False)
+    app._toggle_detail_logs()
+    check("关闭后 sellog 静默", sellog.is_enabled(), False)
+    check("关闭后 sniplog 静默", sniplog.is_enabled(), False)
+    check_true("settings.json 落盘 detail_logs=False",
+               os.path.exists(settings_path)
+               and json.load(open(settings_path, encoding="utf-8")).get("detail_logs") is False)
+    app._detail_log_var.set(True)
+    app._toggle_detail_logs()
+    check("重新打开生效", sellog.is_enabled(), True)
+    win.destroy()
+    root.update()
+finally:
+    if os.path.exists(settings_path + ".bak-test"):
+        if os.path.exists(settings_path):
+            os.remove(settings_path)
+        os.rename(settings_path + ".bak-test", settings_path)
+    elif os.path.exists(settings_path):
+        os.remove(settings_path)   # 测试产物不入库
 
 root.destroy()
 print(f"\n结果：{_PASS} 通过, {_FAIL} 失败")

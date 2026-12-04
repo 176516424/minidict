@@ -22,6 +22,36 @@ _KEEP_DAYS = 7            # 文本日志只保留最近 N 天（含今天），�
 
 _current: str | None = None   # 当前 run id（None 表示不在 run 中 / 日志不可用）
 _day: str | None = None       # 当前日志文件对应的日期（跨天滚动）
+_enabled = True               # 详细日志开关（含剪贴板预览等本地敏感内容）；UI 可关
+
+
+def set_enabled(on: bool) -> None:
+    """开关详细日志：关闭时 begin() 直接不开启 run（log/end/save 全部自动静默）。"""
+    global _enabled, _current
+    _enabled = bool(on)
+    if not _enabled:
+        _current = None               # 正在进行的 run 立即停止记录
+
+
+def is_enabled() -> bool:
+    return _enabled
+
+
+def clear_files() -> int:
+    """删除全部划词日志文件（含文本预览等本地敏感内容）；返回删除数，失败静默。"""
+    n = 0
+    try:
+        for name in os.listdir(_DIR):
+            if not name.endswith(".log"):
+                continue
+            try:
+                os.unlink(os.path.join(_DIR, name))
+                n += 1
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return n
 
 
 def current() -> str | None:
@@ -30,8 +60,10 @@ def current() -> str | None:
 
 
 def begin() -> str | None:
-    """开启一次 run。返回 run id（日志不可用时返回 None，不影响主流程）。"""
+    """开启一次 run。返回 run id（日志不可用或已关闭时返回 None，不影响主流程）。"""
     global _current, _day
+    if not _enabled:
+        return None
     try:
         os.makedirs(_DIR, exist_ok=True)
         _prune_logs()

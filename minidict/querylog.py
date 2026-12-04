@@ -29,6 +29,7 @@ import datetime
 import io
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -53,6 +54,15 @@ CREATE INDEX IF NOT EXISTS idx_queries_ts ON queries(ts);
 CREATE INDEX IF NOT EXISTS idx_queries_kind ON queries(kind);
 CREATE INDEX IF NOT EXISTS idx_queries_source ON queries(source);
 """
+
+# CSV 公式注入危险前缀（OWASP CSV Injection）：= 公式 / +/- 数值符号 / @ 宏 /
+# 制表符与回车（部分表格软件据此把后续内容当公式）
+_CSV_FORMULA_LEAD = re.compile(r"^[=+\-@\t\r]")
+
+
+def _csv_safe_text(v: str) -> str:
+    """电子表格公式前缀转义：危险开头前置单引号，强制按文本解释。"""
+    return "'" + v if _CSV_FORMULA_LEAD.match(v) else v
 
 
 class QueryLog:
@@ -249,7 +259,13 @@ class QueryLog:
 
     def export_csv(self, path: str, limit: int | None = None,
                    since: str | None = None) -> int:
-        """导出 CSV；返回导出行数（不含表头）。"""
+        """导出 CSV；返回导出行数（不含表头）。
+
+        公式注入防护：查询内容是用户可控文本，以 = + - @ 制表符 回车 开头的
+        单元格会被 Excel/WPS 当公式执行（CSV Injection，OWASP）。导出时给
+        这类单元格前置单引号强制按文本解释——导出文件是给人/表格软件看的，
+        前缀可接受；JSONL 导出保持原样不转义。
+        """
         rows = self._select(limit, since)
         fields = ["id", "ts", "query", "kind", "source", "hit", "n_results",
                   "elapsed_ms", "session", "dicts"]
@@ -262,6 +278,7 @@ class QueryLog:
                 w.writeheader()
                 for d in rows:
                     item = dict(d)
+                    item["query"] = _csv_safe_text(str(d["query"]))
                     item["dicts"] = json.dumps(d["dicts"], ensure_ascii=False)
                     w.writerow(item)
             return len(rows)

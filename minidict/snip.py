@@ -156,9 +156,7 @@ class SnipMixin:
             bbox = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
             sniplog.log("select", canvas_bbox=bbox)
             if bbox[2] - bbox[0] < 4 or bbox[3] - bbox[1] < 4:
-                sniplog.end("selection too small")
-                self._snip_inflight = 0
-                self.msg.config(text="", foreground="#555555")
+                self._snip_too_small()
                 return
             img = getattr(self, "_snip_screen_img", None)
             if img is not None and hasattr(img, "crop"):
@@ -195,6 +193,17 @@ class SnipMixin:
         # bind_all：无论焦点在哪（含遮罩外的窗口），Esc 都能取消遮罩
         self.root.bind_all("<Escape>", _cancel, add="+")
         ov.bind("<Escape>", _cancel)
+
+    def _snip_too_small(self):
+        """选区过小（<4px，多为误触/单击）的收尾：与 Esc 取消同语义——
+        清理状态并恢复主窗。此前漏掉恢复步骤，主窗保持隐藏，用户会
+        误以为程序退出了。"""
+        from minidict import sniplog
+        sniplog.end("selection too small")
+        self._snip_screen_img = None
+        self._snip_inflight = 0
+        self._restore_after_snip()
+        self.msg.config(text="", foreground="#555555")
 
     def _snip_ocr(self, bbox, img=None):
         """异步入口（签名不变，遮罩层 finish 回调依赖它）。

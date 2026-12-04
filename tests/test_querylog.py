@@ -160,5 +160,38 @@ inst2 = ql.get_log()
 check("单例同一对象", inst1 is inst2, True)
 ql.reset()
 
+# ---------- 8. CSV 公式注入转义 ----------
+
+def check_true(name, cond):
+    check(name, bool(cond), True)
+
+
+log, path = make_log()
+for q in ("=HYPERLINK(\"http://x\",\"y\")", "+cmd|'/c calc'!A0", "-2+1", "@SUM(A1:A2)",
+          "正常词", "-apple"):
+    log.record(q, hit=True)
+out_dir2 = tempfile.mkdtemp(prefix="minidict-qlog-out-")
+cpath2 = os.path.join(out_dir2, "q.csv")
+check("公式样本导出行数", log.export_csv(cpath2), 6)
+with open(cpath2, encoding="utf-8", newline="") as f:
+    rows2 = list(_csv.DictReader(f))
+qs = [r["query"] for r in rows2]
+check_true("= 开头加转义前缀", qs[0].startswith("'=HYPERLINK"))
+check_true("+ 开头加转义前缀", qs[1].startswith("'+cmd"))
+check_true("- 开头加转义前缀", qs[2].startswith("'-2+1"))
+check_true("@ 开头加转义前缀", qs[3].startswith("'@SUM"))
+check_true("普通查询不转义", qs[4] == "正常词")
+check_true("普通短横开头单词不误伤…还是转义（安全优先）", qs[5].startswith("'-apple"))
+# record() 入口会 strip，制表符/回车开头到不了库；单元函数层面兜底验证
+check_true("制表符开头加转义前缀", ql._csv_safe_text("\tTAB()").startswith("'\t"))
+check_true("回车开头加转义前缀", ql._csv_safe_text("\rCR()").startswith("'"))
+check("安全文本原样", ql._csv_safe_text("apple"), "apple")
+# JSONL 导出保持原样（给 LLM/程序消费，不引入前缀噪声）
+jpath2 = os.path.join(out_dir2, "q.jsonl")
+log.export_jsonl(jpath2)
+jl = [json.loads(x)["query"] for x in open(jpath2, encoding="utf-8").read().strip().splitlines()]
+check("JSONL query 原样不转义", jl[0], '=HYPERLINK("http://x","y")')
+log.close()
+
 print(f"\n结果：{PASS} 通过, {FAIL} 失败")
 sys.exit(1 if FAIL else 0)

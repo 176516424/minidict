@@ -201,5 +201,46 @@ rd3._mdd = _MddMiss()
 rd3.css = "disk"
 check("MDD 未命中回退磁盘 css", rd3.resource("O8C.css"), b"disk")
 
+print("== MDX 前后台并发读取（句柄锁回归） ==")
+# _read_record 共享 self._fh 做 seek+read；后台预热/预加载线程与前台查词
+# 并发时，无锁会交错改变读位置导致释义错位。真实 O8C 存在时用两个线程
+# 连续查询比对单线程基准；不存在则跳过（CI 零依赖环境）。
+import time as _time
+import threading as _threading
+
+_o8c = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                    "dicts", "Oxford_mdict", "O8C.mdx")
+if os.path.exists(_o8c):
+    dreal = MdxDict(_o8c)
+    PROBE = ["apple", "take", "time", "good", "credential"]
+    ref = {w: [e.definition for e in dreal.lookup(w)] for w in PROBE}
+    check_true("基准：探针词均有释义", all(ref.values()))
+
+    stop = False
+    drift = []
+
+    def _hammer():
+        while not stop:
+            for w in PROBE:
+                got = [e.definition for e in dreal.lookup(w)]
+                if got != ref[w]:
+                    drift.append(w)
+
+    threads = [_threading.Thread(target=_hammer, daemon=True) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for _ in range(200):
+        for w in PROBE:
+            got = [e.definition for e in dreal.lookup(w)]
+            if got != ref[w]:
+                drift.append(w)
+    stop = True
+    for t in threads:
+        t.join(timeout=5)
+    check("并发查询释义无漂移", drift[:3], [])
+    dreal.close()
+else:
+    print("  跳过：真实 O8C 词典不在 tests 环境")
+
 print(f"\n结果：{PASS} 通过, {FAIL} 失败")
 sys.exit(1 if FAIL else 0)

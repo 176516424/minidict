@@ -34,6 +34,7 @@ CONFIG = os.path.join(ROOT, "dicts.json")       # 用户运行时数据，放仓
 MYWORDS = os.path.join(ROOT, "mywords.json")
 HISTORY = os.path.join(ROOT, "history.json")
 HOTKEYS_CFG = os.path.join(ROOT, "hotkeys.json")   # 热键用户配置（可改键）
+SETTINGS = os.path.join(ROOT, "settings.json")     # 通用设置（日志隐私开关等）
 SEED = os.path.join(ASSETS, "我的生词表.csv")
 
 # 离线发音：Windows SAPI TTS（按词语言选语音；零第三方依赖）
@@ -119,6 +120,10 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
 
         self.history = History(HISTORY)
 
+        # 通用设置（settings.json）：目前只有详细日志开关；损坏当默认值
+        self._settings = self._read_settings()
+        self._apply_log_settings()
+
         # 查询行为日志（SQLite，旁路；写失败不影响主流程）
         self.querylog = get_log()
         self._qlog_source = "entry"  # 本次查询来源，_qlog_finish 消费后复位
@@ -141,7 +146,9 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
 
     # ---------- 词库管理 ----------
     def _read_saved_metas(self) -> list[tuple[str, bool]]:
-        """读 dicts.json（兼容旧格式：纯路径字符串；新格式：{path, enabled}）。"""
+        """读 dicts.json（兼容旧格式：纯路径字符串；新格式：{path, enabled}）。
+        解析失败（写入中断留下的残文件等）把原文件改名 .corrupt-<时间戳> 保留，
+        避免下次成功写入覆盖掉现场；返回空列表，用户重新导入即可。"""
         if not os.path.exists(CONFIG):
             return []
         out: list[tuple[str, bool]] = []
@@ -157,7 +164,10 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                 if path:
                     out.append((path, bool(enabled)))
         except Exception:
-            pass
+            try:
+                os.replace(CONFIG, "%s.corrupt-%d" % (CONFIG, int(time.time() * 1000)))
+            except Exception:
+                pass
         return out
 
     def _load_dicts(self):
@@ -175,8 +185,30 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                 self._import_path(p, silent=True, enabled=e)
 
     def _save_paths(self):
-        with open(CONFIG, "w", encoding="utf-8") as f:
-            json.dump(self._metas, f, ensure_ascii=False, indent=2)
+        # 原子写：先写 .tmp 再 os.replace，直接覆盖被中断（崩溃/断电）会让
+        # dicts.json 成残文件、读取端静默返回空——用户以为导入的词库全丢了
+        from minidict.dictlib import _atomic_save_json
+        _atomic_save_json(CONFIG, self._metas, 2)
+
+    def _read_settings(self) -> dict:
+        """读 settings.json（通用设置）；缺失/损坏返回空 dict（全默认值）。"""
+        try:
+            with open(SETTINGS, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_settings(self):
+        from minidict.dictlib import _atomic_save_json
+        _atomic_save_json(SETTINGS, self._settings, 2)
+
+    def _apply_log_settings(self):
+        """把详细日志开关应用到 sellog/sniplog（划词/截图链路的本地敏感记录）。"""
+        from minidict import sellog, sniplog
+        on = bool(self._settings.get("detail_logs", True))
+        sellog.set_enabled(on)
+        sniplog.set_enabled(on)
 
     @staticmethod
     def _zip_dict_files(path: str) -> list[str]:
@@ -491,6 +523,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self.msg = ttk.Label(bottom, text="", foreground="#555555")
         self.msg.pack(side="left", padx=(14, 0))
         ttk.Button(bottom, text="历史", command=self._open_history).pack(side="right")
+        ttk.Button(bottom, text="日志", command=self._open_log_settings).pack(side="right", padx=(8, 0))
         ttk.Button(bottom, text="快捷键", command=self._open_hotkey_cfg).pack(side="right", padx=8)
         ttk.Button(bottom, text="我的单词", command=self._open_mywords).pack(side="right")
         ttk.Button(bottom, text="词库管理", command=self._open_dictmgr).pack(side="right", padx=8)
@@ -537,9 +570,10 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         return {k: v for k, v in cfg.items() if k in hkmod.ACTION_NAMES}
 
     def _save_hk_config(self):
+        # 原子写：hotkeys.json 残文件会让下次启动回退默认键位（用户改键丢失）
+        from minidict.dictlib import _atomic_save_json
         try:
-            with open(HOTKEYS_CFG, "w", encoding="utf-8") as f:
-                json.dump(self._hk_config, f, ensure_ascii=False, indent=2)
+            _atomic_save_json(HOTKEYS_CFG, self._hk_config, 2)
         except Exception:
             pass
 

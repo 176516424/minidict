@@ -220,6 +220,67 @@ class SubwindowMixin:
         rebuild()
         return win
 
+    def _open_log_settings(self):
+        """本地日志隐私窗口：明文日志含查询原文/划词预览/OCR 文本与选区图，
+        全部只存本机；这里提供显式的开关与清理入口。"""
+        from minidict import querylog as qlogmod
+        from minidict import sellog, sniplog
+
+        win = tk.Toplevel(self.root)
+        win.title("本地日志与隐私")
+        win.geometry("520x360")
+        win.transient(self.root)
+        win.grab_set()
+
+        body = ttk.Frame(win, padding=(14, 12))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=(
+            "以下日志只保存在本机、从不上传：\n"
+            "· 查询日志 queries.db —— 每次查询的词与结果统计\n"
+            "· 划词日志 logs/select —— 剪贴板文本预览、取词过程\n"
+            "· 截图日志 logs/snip —— OCR 识别文本、选区截图（保留 20 张）"
+        ), wraplength=480, justify="left", foreground="#555555").pack(anchor="w")
+
+        var_detail = tk.BooleanVar(value=bool(self._settings.get("detail_logs", True)))
+        ttk.Checkbutton(
+            body, variable=var_detail,
+            text="记录划词/截图详细日志（关闭后划词与截图仍正常，只是不落日志）",
+            command=self._toggle_detail_logs
+        ).pack(anchor="w", pady=(14, 4))
+        # command 回调在变量翻转后触发，从 var 读当前值写回设置
+        self._detail_log_var = var_detail
+
+        qcount = ttk.Label(body, text="", foreground="#555555")
+        qcount.pack(anchor="w", pady=(16, 4))
+
+        def refresh_count():
+            qcount.configure(text=f"查询日志现有 {self.querylog.count()} 条记录")
+
+        def clear_queries():
+            if self.querylog.count() and messagebox.askyesno(
+                    "清空查询日志", "确定清空全部查询日志？此操作不可恢复。"):
+                self.querylog.clear()
+                refresh_count()
+
+        def clear_text_logs():
+            n = sellog.clear_files() + sniplog.clear_files()
+            messagebox.showinfo("清除完成",
+                                f"已删除 {n} 个日志文件（划词日志 + 截图日志/选区图）。")
+
+        ttk.Button(body, text="清空查询日志", command=clear_queries).pack(anchor="w")
+        ttk.Button(body, text="删除划词/截图日志文件", command=clear_text_logs).pack(anchor="w", pady=(6, 0))
+        refresh_count()
+
+        ttk.Button(win, text="关闭", command=win.destroy).pack(anchor="e", padx=14, pady=10)
+        return win
+
+    def _toggle_detail_logs(self):
+        """详细日志开关翻转：应用到 sellog/sniplog 并持久化 settings.json。"""
+        on = bool(self._detail_log_var.get())
+        self._settings["detail_logs"] = on
+        self._apply_log_settings()
+        self._save_settings()
+
     def _show_welcome(self):
         """短空态：两行提示（不写成功能说明书）。"""
         self.current_word = ""

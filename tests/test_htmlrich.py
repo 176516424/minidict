@@ -176,6 +176,7 @@ print("== MddDict ==")
 # fake 记录块：一块压缩=存储态（read_bytes 只吃 _rec_blocks/_block_cache）
 res_data = b"FAKE-PNG-BYTES-1234"
 m = object.__new__(MddDict)
+m._iolock = __import__("threading").Lock()   # read_bytes 现持句柄锁（前后台共享 fh）
 m._fh = io.BytesIO(b"")                 # cache 命中不会真读文件
 m._rec_blocks = [(0, 0, 0, len(res_data))]   # (foff, comp, dstart, dlen)
 m._block_cache = {0: res_data}

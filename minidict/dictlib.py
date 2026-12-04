@@ -369,6 +369,7 @@ class StarDict(DictBase):
             raise FileNotFoundError(f"找不到 {dict_path}")
         self.dict_path = dict_path
         self._dict_fh = None
+        self._iolock = threading.Lock()   # _read_data 的 seek+read 与句柄级位置保护
         # 读 idx：词(NUL) + 4字节偏移 + 4字节大小（大端）
         self._index: dict[str, list[tuple[int, int]]] = {}
         with open(idx_path, "rb") as f:
@@ -392,10 +393,11 @@ class StarDict(DictBase):
         key = (off, size)
         if key in self._cache:
             return self._cache[key]
-        if self._dict_fh is None:
-            self._dict_fh = _open_maybe_gz(self.dict_path)
-        self._dict_fh.seek(off)
-        raw = self._dict_fh.read(size)
+        with self._iolock:
+            if self._dict_fh is None:
+                self._dict_fh = _open_maybe_gz(self.dict_path)
+            self._dict_fh.seek(off)
+            raw = self._dict_fh.read(size)
         # StarDict 数据常见 text/plain 或 html，去掉可能的前导类型标记
         text = raw.decode("utf-8", errors="replace")
         text = re.sub(r"^[a-zA-Z0-9_-]{1,20}:\s*", "", text, count=1)
@@ -483,6 +485,11 @@ class MdxDict(DictBase):
         self.name = name or os.path.splitext(os.path.basename(path))[0]
         self._path = path
         self._fh = open(path, "rb")
+        # 单句柄 I/O 锁：_read_record/_build_record_map/read_bytes 共享 self._fh
+        # 做 seek+read，位置是句柄级状态；后台中文索引预热线程（app._warm_zh）
+        # 与前台查词并发时交错 seek 会让释义读到错位内容。锁只包文件读段，
+        # 解压/缓存命中不持锁不拖慢 UI。
+        self._iolock = threading.Lock()
         self._block_cache: dict[int, bytes] = {}   # 块号 -> 解压后内容（小缓存）
         self._parse_header()
         self._build_index()
@@ -644,18 +651,20 @@ class MdxDict(DictBase):
     def _build_record_map(self):
         if hasattr(self, "_rec_blocks"):
             return
-        f = self._fh
-        f.seek(self._record_block_offset)
-        num_blocks = self._read_number(f)
-        self._read_number(f)  # 总词条数（与 _num_entries 一致，跳过）
-        f.read(self._num_w)   # record_block_info_size（跳过）
-        f.read(self._num_w)   # record_block_size（跳过）
-        self._rec_blocks = []  # (文件偏移, comp_size, 解压后起始偏移, 解压后长度)
-        # 记录区布局：4×8 字节头 → 连续的 info 表（num_blocks 对 comp/decomp）
-        # → 紧接的块数据。info 表内不能按 comp 跳步（早期实现误把表当数据，
-        # 第 2 块起偏移全飞，lookup 报 seek 溢出）。
-        sizes = [(self._read_number(f), self._read_number(f)) for _ in range(num_blocks)]
-        data_off = f.tell()                      # 第一个块数据的文件偏移
+        with self._iolock:
+            f = self._fh
+            f.seek(self._record_block_offset)
+            num_blocks = self._read_number(f)
+            self._read_number(f)  # 总词条数（与 _num_entries 一致，跳过）
+            f.read(self._num_w)   # record_block_info_size（跳过）
+            f.read(self._num_w)   # record_block_size（跳过）
+            self._rec_blocks = []  # (文件偏移, comp_size, 解压后起始偏移, 解压后长度)
+            # 记录区布局：4×8 字节头 → 连续的 info 表（num_blocks 对 comp/decomp）
+            # → 紧接的块数据。info 表内不能按 comp 跳步（早期实现误把表当数据，
+            # 第 2 块起偏移全飞，lookup 报 seek 溢出）。
+            sizes = [(self._read_number(f), self._read_number(f))
+                     for _ in range(num_blocks)]
+            data_off = f.tell()                      # 第一个块数据的文件偏移
         decomp_base = 0
         for comp, decomp in sizes:
             self._rec_blocks.append((data_off, comp, decomp_base, decomp))
@@ -672,14 +681,15 @@ class MdxDict(DictBase):
             return ""
         pos = bi
         foff, comp, dstart, dlen = self._rec_blocks[pos]
-        if pos not in self._block_cache:
-            self._fh.seek(foff)
-            raw_bytes = self._fh.read(comp)
-            data = self._decompress(raw_bytes, dlen)
-            if len(self._block_cache) > 4:
-                self._block_cache.clear()
-            self._block_cache[pos] = data
-        data = self._block_cache[pos]
+        with self._iolock:    # seek+read 与块缓存更新整段持锁（前后台共享句柄）
+            if pos not in self._block_cache:
+                self._fh.seek(foff)
+                raw_bytes = self._fh.read(comp)
+                data = self._decompress(raw_bytes, dlen)
+                if len(self._block_cache) > 4:
+                    self._block_cache.clear()
+                self._block_cache[pos] = data
+            data = self._block_cache[pos]
         text = data[start - dstart:min(end - dstart, dlen)].decode(self._enc, errors="replace")
         text = text.strip("\x00").strip()
         return text if raw else _mdx_html_to_text(text)
@@ -907,13 +917,14 @@ class MddDict(MdxDict):
             return b""
         pos = bi
         foff, comp, dstart, dlen = self._rec_blocks[pos]
-        if pos not in self._block_cache:
-            self._fh.seek(foff)
-            data = self._decompress(self._fh.read(comp), dlen)
-            if len(self._block_cache) > 8:
-                self._block_cache.clear()      # 图片字节大，缓存上限稍放宽
-            self._block_cache[pos] = data
-        data = self._block_cache[pos]
+        with self._iolock:    # 与 _read_record 同一把句柄锁（资源读取与查词并发）
+            if pos not in self._block_cache:
+                self._fh.seek(foff)
+                data = self._decompress(self._fh.read(comp), dlen)
+                if len(self._block_cache) > 8:
+                    self._block_cache.clear()      # 图片字节大，缓存上限稍放宽
+                self._block_cache[pos] = data
+            data = self._block_cache[pos]
         return data[start - dstart:min(end - dstart, dlen)]
 
     # ----- 资源包不参与查词：三个查词接口全部封死 -----
