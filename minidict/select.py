@@ -15,7 +15,7 @@
 
 与截图取词（snip）的差异：不隐藏主窗、无 OCR、无选区弹窗；
 词/短语查完在鼠标附近弹无边框气泡直接显示释义（对标 GoldenDict 弹窗，
-主窗保持后台不抢焦点，气泡内可发音 / 固定在当前位置 / 进主窗看完整结果），
+主窗保持后台不抢焦点，气泡内可发音 / 进主窗看完整结果），
 长句进主窗句视图。
 
 已知局限（有意取舍，见 README）：
@@ -26,6 +26,7 @@
 import ctypes
 import re
 import sys
+import threading
 import tkinter as tk
 
 from minidict import sellog
@@ -380,7 +381,6 @@ class SelectMixin:
         self._sel_popup = win
         self._sel_popup_word = word
         self._sel_popup_query = query
-        self._sel_popup_pinned = False   # 📌 固定状态：新气泡默认不固定
         win.wm_overrideredirect(True)
         win.configure(bg="#8a8a8a")           # 1px 边框效果
         inner = tk.Frame(win, bg="white")
@@ -430,12 +430,11 @@ class SelectMixin:
 
         bar = tk.Frame(inner, bg="#f0f0f0")
         bar.pack(fill="x", side="bottom")
-        self._sel_popup_pinbtn = tk.Button(
-            bar, text="📌 固定", bd=0, bg="#f0f0f0", relief="flat",
-            font=("Segoe UI", 9), command=self._popup_toggle_pin)
-        self._sel_popup_pinbtn.pack(side="left")
+        # 🔊 直接朗读气泡词（不能走主窗 _speak——气泡不回填主窗，
+        # current_word 是空/旧值，会静音）
         tk.Button(bar, text="🔊 发音", bd=0, bg="#f0f0f0", relief="flat",
-                  font=("Segoe UI", 9), command=self._speak).pack(side="left")
+                  font=("Segoe UI", 9), command=lambda: self._popup_speak(word)
+                  ).pack(side="left")
         tk.Button(bar, text="⤢ 主窗完整结果", bd=0, bg="#f0f0f0", relief="flat",
                   font=("Segoe UI", 9), command=self._popup_to_main).pack(side="left")
         tk.Button(bar, text="✕", bd=0, bg="#f0f0f0", relief="flat",
@@ -493,7 +492,6 @@ class SelectMixin:
         win.focus_force()
 
         def _close(*_a):
-            self._sel_popup_pinned = False   # 关闭即复位固定状态
             if getattr(self, "_sel_popup", None) is win:
                 self._sel_popup = None
                 self._sel_popup_text = None
@@ -508,11 +506,8 @@ class SelectMixin:
         win.protocol("WM_DELETE_WINDOW", _close)
 
         def _poll():
-            # 焦点离开气泡（点回工作窗口）即自动关闭；📌 固定时保持不关
+            # 焦点离开气泡（点回工作窗口）即自动关闭
             if getattr(self, "_sel_popup", None) is not win:
-                return
-            if getattr(self, "_sel_popup_pinned", False):
-                win.after(250, _poll)
                 return
             try:
                 cur = win.focus_get()
@@ -525,43 +520,12 @@ class SelectMixin:
 
         win.after(500, _poll)
 
-    def _popup_toggle_pin(self):
-        """📌 固定/取消固定：固定后气泡钉在当前位置，焦点轮询不再自动关闭，
-        并置顶（HWND_TOPMOST）保证切回工作窗口时仍可见；取消固定恢复原行为。"""
-        win = getattr(self, "_sel_popup", None)
-        if win is None:
+    def _popup_speak(self, word: str):
+        """气泡发音：直接朗读气泡词（线程方式，与主窗 _speak_worker 同链路）。"""
+        w = (word or "").strip()
+        if not w:
             return
-        pinned = not getattr(self, "_sel_popup_pinned", False)
-        self._sel_popup_pinned = pinned
-        btn = getattr(self, "_sel_popup_pinbtn", None)
-        if btn is not None:
-            try:
-                btn.config(text="📌 已固定" if pinned else "📌 固定",
-                           bg="#ffd76e" if pinned else "#f0f0f0")
-            except tk.TclError:
-                pass
-        topmost = -1 if pinned else -2      # HWND_TOPMOST / HWND_NOTOPMOST
-        ok = False
-        if sys.platform == "win32":
-            try:
-                u = ctypes.windll.user32
-                hwnd = u.GetAncestor(win.winfo_id(), 2) or win.winfo_id()
-                # SWP_NOMOVE(0x0002) | SWP_NOSIZE(0x0001)
-                u.SetWindowPos(hwnd, topmost, 0, 0, 0, 0, 0x0001 | 0x0002)
-                ok = True
-            except Exception:
-                pass
-        if not ok:
-            try:
-                win.attributes("-topmost", pinned)
-            except tk.TclError:
-                pass
-        own_run = sellog.current() is None
-        if own_run:
-            sellog.begin()
-        sellog.log("popup_pin", pinned=pinned, topmost=ok)
-        if own_run:
-            sellog.end("popup-pin")
+        threading.Thread(target=self._speak_worker, args=(w,), daemon=True).start()
 
     def _popup_to_main(self):
         """气泡 → 主窗完整结果：此刻才渲染主窗（回填输入框、记历史、完整渲染）。"""

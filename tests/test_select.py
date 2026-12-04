@@ -271,26 +271,25 @@ if has_gui:
     app._popup_close()
     check_true("气泡关闭后引用清空", getattr(app, "_sel_popup", None) is None)
 
-    # 4n. 📌 固定/取消固定：切换状态标记与按钮文案，关闭复位
+    # 4n. 气泡发音：朗读气泡词（不依赖主窗 current_word），无固定按钮
     app._select_use_text("dictionary")
-    check_true("新气泡默认不固定", getattr(app, "_sel_popup_pinned", None) is False)
-    btn = getattr(app, "_sel_popup_pinbtn", None)
-    check_true("固定按钮存在", btn is not None)
-    app._popup_toggle_pin()
-    check_true("切换后进入固定态", getattr(app, "_sel_popup_pinned", None) is True)
-    check_true("固定态按钮文案", btn is not None and "已固定" in btn.cget("text"))
-    app._popup_toggle_pin()
-    check_true("再次切换取消固定", getattr(app, "_sel_popup_pinned", None) is False)
-    check_true("取消固定按钮文案复原", btn is not None and "已固定" not in btn.cget("text"))
-    app._popup_toggle_pin()               # 固定态下关闭
-    app._popup_close()
-    check_true("关闭后固定状态复位", getattr(app, "_sel_popup_pinned", None) is False)
-    # 固定态下焦点轮询不关闭：手动触发 _poll 等价路径——pinned 分支直接续期
-    app._select_use_text("hold")
-    app._popup_toggle_pin()
     pwin = getattr(app, "_sel_popup", None)
-    check_true("固定后气泡仍存在", pwin is not None)
-    app._popup_toggle_pin()               # 取消固定复位
+    check_true("气泡重新弹出", pwin is not None)
+    kids = pwin.winfo_children()
+    btns = []
+    for k in kids:
+        for k2 in k.winfo_children():
+            btns.extend(w for w in k2.winfo_children() if isinstance(w, tk.Button))
+    texts = [b.cget("text") for b in btns]
+    check_true("气泡无固定按钮", all("固定" not in t for t in texts))
+    check_true("气泡发音按钮存在", any("发音" in t for t in texts))
+    _real_worker, called = app._speak_worker, []
+    app._speak_worker = lambda w: called.append(w)   # 桩：不真起 TTS 进程
+    app._popup_speak("dictionary")
+    check("气泡发音朗读气泡词", called, ["dictionary"])
+    app._popup_speak("   ")
+    check("空白词不触发发音", called, ["dictionary"])
+    app._speak_worker = _real_worker
     app._popup_close()
 
     root.destroy()
