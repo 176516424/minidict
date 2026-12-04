@@ -423,10 +423,10 @@ class SelectMixin:
                 txt.insert("end", f"「{name}」\n", "dict")
                 txt.insert("end", body[:360] + ("\n…" if len(body) > 360 else "\n"), "def")
         txt.tag_config("dict", foreground=_ui.INK_MUTED,
-                       font=("Segoe UI", 9))
-        txt.tag_config("def", font=("Segoe UI", 11))
+                       font=_ui.F_MINI)
+        txt.tag_config("def", font=_ui.F_POP_TEXT)
         txt.tag_config("word", foreground=_ui.ACCENT_DEEP,
-                       font=("Segoe UI", 11, "underline"))
+                       font=_ui.F_POP_LINK)
         txt.config(state="disabled")
 
         bar = tk.Frame(inner, bg=_ui.BG_PANEL)
@@ -434,12 +434,12 @@ class SelectMixin:
         # 🔊 直接朗读气泡词（不能走主窗 _speak——气泡不回填主窗，
         # current_word 是空/旧值，会静音）
         tk.Button(bar, text="🔊 发音", bd=0, bg=_ui.BG_PANEL, relief="flat",
-                  font=("Segoe UI", 9), command=lambda: self._popup_speak(word)
+                  font=_ui.F_MINI, command=lambda: self._popup_speak(word)
                   ).pack(side="left")
         tk.Button(bar, text="⤢ 主窗完整结果", bd=0, bg=_ui.BG_PANEL, relief="flat",
-                  font=("Segoe UI", 9), command=self._popup_to_main).pack(side="left")
+                  font=_ui.F_MINI, command=self._popup_to_main).pack(side="left")
         tk.Button(bar, text="✕", bd=0, bg=_ui.BG_PANEL, relief="flat",
-                  font=("Segoe UI", 9), command=lambda: self._popup_close()).pack(side="right")
+                  font=_ui.F_MINI, command=lambda: self._popup_close()).pack(side="right")
 
         # 行数自适应：3–12 行封顶
         try:

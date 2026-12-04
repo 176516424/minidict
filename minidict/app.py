@@ -370,29 +370,66 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
 
     def _render_head_actions(self, narrow: bool | None = None,
                              avail_width: int | None = None):
-        """结果动作栏（UI-06 抽离）：发音/收藏移入第二层 actionbar，
-        不再 window_create 嵌入 Text 正文——滚动时固定在结果区上方、
-        不随字体/换行错位、窄窗天然可用（独立行）。按钮作用对象=
-        当前词条（current_word）。无当前词（空态/未找到/反查）时整层
-        隐藏——发音不会读输入框残留文本。narrow/avail_width 参数保留
-        兼容旧调用方，抽层后不再需要分支。"""
+        """结果动作栏（UI-06 抽离）：发音/收藏在第二层 actionbar，不嵌入正文。
+
+        布局纪律（本轮修正）：
+        - 按钮先 pack（side=right）固定占位。此前对象名标签先 pack，长词头/
+          整句会把右侧按钮挤出可视区（pack 先到先得，后 pack 的挨挤）。
+        - 左侧只显示「动作对象」（current_word，组合查询时为词组行），
+          不再重复「词条动作：」前缀——输入框与结果词头已经说清是什么词。
+        - 对象名按可用宽度截断加省略号，完整文本进 tooltip。
+        - 无当前词（空态/未找到/反查）时整层隐藏，发音不会读输入框残留文本。
+        """
         if not self.current_word:
             self._hide_actionbar()
             return
         try:
             for w in self.actionbar.winfo_children():
                 w.destroy()
-            ttk.Label(self.actionbar, text=f"词条动作：{self.current_word}",
-                      foreground=_ui.INK_GRAY).pack(side="left")
             self.star_btn = ttk.Button(self.actionbar, text="☆ 加入我的单词",
                                        width=15, command=self._toggle_star)
             self.star_btn.pack(side="right")
             ttk.Button(self.actionbar, text="🔊 发音", width=7,
                        command=self._speak).pack(side="right", padx=(0, 6))
+            obj = ttk.Label(self.actionbar, text=self.current_word,
+                            foreground=_ui.INK_GRAY, anchor="w")
+            obj.pack(side="left", fill="x", expand=True)
         except tk.TclError:
             return
-        self._update_star()
         self._show_actionbar()
+        # 先显示再量宽度：未映射时 winfo_width()==1，只能拿主窗宽兜底，
+        # 显示后的实测宽度才是截断依据（首帧会先按兜底截断，不会溢出）
+        self._fit_actionbar_label(obj)
+        self._update_star()
+
+    def _fit_actionbar_label(self, lbl):
+        """动作对象名按动作栏可用宽度截断；完整文本挂 tooltip。
+
+        宽窗下 pack 的 expand 已能给足空间，只有长句/连字符长词才触发
+        截断；截断是兜底，不能反过来把按钮挤掉（按钮先 pack 保证）。
+        """
+        full = self.current_word
+        try:
+            lbl.update_idletasks()
+            avail = int(self.actionbar.winfo_width())
+            if avail <= 1:                    # 未映射：用主窗宽兜底
+                avail = int(self.root.winfo_width()) - 28
+            others = sum(w.winfo_reqwidth() + 6
+                         for w in self.actionbar.winfo_children() if w is not lbl)
+            room = max(48, avail - others - 8)
+            import tkinter.font as tkfont
+            f = tkfont.Font(font=lbl.cget("font"))
+            text = full
+            if f.measure(text) > room:
+                while text and f.measure(text + "…") > room:
+                    text = text[:-1]
+                text = (text.rstrip() + "…") if text else "…"
+            lbl.configure(text=text)
+        except (tk.TclError, ValueError):
+            pass
+        if full:
+            from minidict.tooltip import ToolTip
+            ToolTip(lbl, full)               # 完整对象名（截断时靠它看全）
 
     # ---------- UI ----------
     def _build_ui(self):
@@ -437,6 +474,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             pass
         snap_btn = ttk.Button(entryrow, text="📷 截图取词", style="Snap.TButton",
                               width=12, command=self._snip_capture)
+        self.snap_btn = snap_btn          # 窄窗收成 📷：_sync_search_row 用
         snap_btn.pack(side="right")
         search_btn.pack(side="right", padx=(0, 6))
         # 清空（UI-04）：输入非空时可见；图标按钮配 tooltip 保证可发现
@@ -469,7 +507,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self.mid.pack(fill="both", expand=True)
         mid = self.mid
         self.text = tk.Text(
-            mid, wrap="word", font=("Segoe UI", 12),
+            mid, wrap="word", font=_ui.F_ENTRY,
             bg=_ui.BG_WHITE, fg=_ui.INK, relief="solid", bd=1,
             padx=12, pady=10,
         )
@@ -563,6 +601,9 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self._hk_editing: str | None = None    # 设置对话框正在捕获键的动作
         self._hk_config = self._load_hk_config()
         self._apply_hotkeys(start_poll=True)
+        # 启动即写底栏热键提示：此前只在改键后才刷新，默认窗口里槽位空白，
+        # 用户看不到任何键位（空占位）
+        self._update_hotkey_hint()
         # 应用内固定快捷键：Ctrl+F 聚焦输入框（不参与配置）
         self.root.bind_all("<Control-f>", lambda e: (self._focus_entry(), "break")[1])
         self.root.bind_all("<Control-F>", lambda e: (self._focus_entry(), "break")[1])
@@ -786,16 +827,42 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         return " · ".join(parts) + "\n"
 
     def _update_hotkey_hint(self):
-        """按当前配置刷新状态栏热键提示（写 hint 槽，不覆盖词库统计）。"""
+        """按当前配置刷新底栏热键提示（写 hint 槽，不覆盖词库统计）。
+
+        底栏只有一行：>=860 用带动作名的压缩文案「Ctrl+Alt + S 截图 /
+        M 唤回 / D 划词」；默认 720 窗四个入口+统计已占 530+px，改显
+        「Ctrl+Alt S/M/D」，完整对应关系挂 hover 提示与空态第二行。
+        改键后三动作前缀不一致时退回完整文案，由 _sync_hint_visibility
+        按窗宽决定是否显示（不留空白标签）。
+        """
         from minidict import hotkeys as hkmod
-        if self.hotkeys is not None and self.hotkeys.available:
-            self.hint.config(
-                text=hkmod.status_hint(hkmod.build_bindings(self._hk_config)) + "　",
-                foreground=_ui.ACCENT)
-        else:
-            self.hint.config(
-                text=hkmod.status_hint(hkmod.build_bindings(self._hk_config)) + "　",
-                foreground=_ui.INK_MUTED)
+        bindings = hkmod.build_bindings(self._hk_config)
+        verbose = self._window_width() >= 860
+        text = (hkmod.compact_hint(bindings, verbose=verbose)
+                or hkmod.status_hint(bindings))
+        self.hint.config(
+            text=f"　{text}",
+            foreground=_ui.ACCENT if (self.hotkeys is not None
+                                      and self.hotkeys.available)
+            else _ui.INK_MUTED)
+        # 完整说明挂 hover：窄窗只显示键位字母，动作名在这里补齐
+        full = hkmod.status_hint(bindings)
+        tip = getattr(self, "_hint_tip", None)
+        try:
+            if tip is None:
+                from minidict.tooltip import ToolTip
+                self._hint_tip = ToolTip(self.hint, full)
+            else:
+                tip.set_text(full)
+        except tk.TclError:
+            pass
+        # 文本长度变了要重判显隐，但不在调用栈里同步改 pack（启动阶段
+        # 窗口未映射，且 pack 变化会再触发 <Configure>）；排到空闲队列，
+        # 由 _sync_hint_visibility 自己带重入保护执行。
+        try:
+            self.root.after_idle(self._sync_hint_visibility)
+        except (tk.TclError, AttributeError):
+            pass
 
     def _toggle_pin(self):
         """📌 固定/取消固定主窗：置顶（topmost）钉在当前位置，不被其他窗口
@@ -819,13 +886,27 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                         foreground=_ui.INK_MUTED)
 
     def _sync_hint_visibility(self, *_):
-        """<=560 窄窗隐藏热键提示、宽窗恢复；同时切换统计文案长度，
-        保证底部四个按钮不被长统计挤出可视区。按钮本身不重排、不改写。"""
-        hint = getattr(self, "hint", None)
-        status = getattr(self, "status", None)
-        if hint is None or status is None:
+        """按窗宽调节底栏次要提示与搜索行次要按钮。
+
+        分档（默认 720 落在「hint 显示」档）：
+        - <=NARROW_W(560)：hint 整槽隐藏、固定按钮切图标、截图按钮收成 📷；
+        - NARROW_W..HINT_W(700)：hint 仍隐藏（统计+四个入口优先），
+          但不留空白标签——槽位是 pack_forget 状态，不是空字符串；
+        - >=HINT_W：hint 显示；整行放不下再隐藏，绝不挤四个入口。
+        统计随窗宽切档，按钮本身不重排、不改写。
+
+        重入保护：本函数绑在 <Configure> 上，内部任何 update_idletasks()
+        或「pack→几何变化→再来一次」都会自激成无限刷新（实测刷出几千次
+        Tk 回调异常），故只读 reqwidth、绝不在这里强制刷新布局。
+        """
+        if getattr(self, "_in_hint_sync", False):
             return
+        self._in_hint_sync = True
         try:
+            hint = getattr(self, "hint", None)
+            status = getattr(self, "status", None)
+            if hint is None or status is None:
+                return
             if not hint.winfo_exists() or not status.winfo_exists():
                 return
             mode = self._status_mode()
@@ -834,15 +915,63 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                 self._refresh_status()       # 统计随窗宽切档，先保四个按钮
                 self._sync_pin_button_text()  # 📌 按钮窄窗切短文案
             narrow = self._is_narrow_window()
-            if narrow:
+            self._sync_search_row(narrow)
+            # 跨 860 档时切提示文案长短（720 只显 S/M/D，宽窗带动作名）。
+            # _build_ui 首次同步早于 _setup_hotkeys，此时还没有 _hk_config，
+            # 跳过——热键装载完会自己调一次 _update_hotkey_hint。
+            verbose = self._window_width() >= 860
+            if (hasattr(self, "_hk_config")
+                    and verbose != getattr(self, "_hint_verbose", None)):
+                self._hint_verbose = verbose
+                self._update_hotkey_hint()   # 内部 after_idle 重判，不再递归
+            if narrow or self._window_width() < _ui.HINT_W:
                 hint.pack_forget()
             elif not hint.winfo_manager():
                 # winfo_manager() 立即反映 pack 状态（不依赖 layout 完成，
                 # winfo_ismapped() 在初始同步时机恒 0）。after=pin：side=right
                 # 链中处理顺序在 pin 之后 = 显示在「固定」按钮左侧。
                 hint.pack(side="right", padx=(0, 12), after=self.pin_btn)
+            # 溢出兜底：hint 文本可能很长（用户改键后前缀不一致退回完整文案）。
+            # 用 reqwidth 判断（不触发布局），放不下就收掉，宁可少提示
+            # 也不挤掉功能入口。
+            if hint.winfo_manager():
+                others = sum(w.winfo_reqwidth() + 8
+                             for w in status.master.winfo_children()
+                             if w is not hint and w.winfo_manager())
+                if others + hint.winfo_reqwidth() + 28 > self._window_width():
+                    hint.pack_forget()
         except tk.TclError:
             pass
+        finally:
+            self._in_hint_sync = False
+
+    def _sync_search_row(self, narrow: bool):
+        """560 下截图按钮收成图标，把宽度让给输入框（四件套不挤）。
+
+        只改文案与宽度，不重排按钮顺序（查词/清空的位置保持稳定，
+        用户肌肉记忆不因窗宽变化而移动）。
+        """
+        btn = getattr(self, "snap_btn", None)
+        if btn is None:
+            return
+        want_text, want_width = ("📷", 3) if narrow else ("📷 截图取词", 12)
+        try:
+            if not btn.winfo_exists():
+                return
+            if (btn.cget("text"), int(btn.cget("width"))) != (want_text, want_width):
+                btn.config(text=want_text, width=want_width)
+        except (tk.TclError, ValueError):
+            pass
+
+    def _window_width(self) -> int:
+        """当前主窗宽度像素；未映射（winfo_width()<=1）时用 reqwidth 兜底。"""
+        try:
+            w = int(self.root.winfo_width())
+            if w <= 1:
+                w = int(self.root.winfo_reqwidth())
+            return w
+        except (tk.TclError, ValueError):
+            return 0
 
     def _sync_pin_button_text(self):
         """📌 固定按钮随窗宽切换长短文案（窄窗只留图标）。"""
@@ -877,11 +1006,16 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             self._select_grab()
 
     def _show_main(self):
-        """Ctrl+Alt+M：唤起主窗并聚焦输入框（对标欧路「划词/主窗」热键语义）。"""
+        """Ctrl+Alt+M：唤起主窗并聚焦输入框（对标欧路「划词/主窗」热键语义）。
+
+        临时置顶 300ms 只为把窗口提到最前；到点必须回到「用户设定的钉住
+        状态」，不能无条件取消——否则点过「📌 固定」的窗口被唤起后静默
+        掉钉，按钮仍显示已固定（状态与行为不一致）。"""
         self.root.deiconify()
         self.root.lift()
         self.root.attributes("-topmost", True)
-        self.root.after(300, lambda: self.root.attributes("-topmost", False))
+        self.root.after(300, lambda: self.root.attributes(
+            "-topmost", bool(getattr(self, "_pinned", False))))
         self._focus_entry()
 
     def _focus_entry(self):
@@ -1185,7 +1319,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
             self.tip_win = tk.Toplevel(self.root)
             self.tip_win.wm_overrideredirect(True)
             self.tip_list = tk.Listbox(
-                self.tip_win, font=("Segoe UI", 12), activestyle="none",
+                self.tip_win, font=_ui.F_LIST, activestyle="none",
                 bg=_ui.BG_WHITE, fg=_ui.INK, relief="solid", bd=1,
                 highlightthickness=0, exportselection=False,
             )
@@ -1516,7 +1650,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
     def _render_back_link(self):
         """详情页顶部的返回链接：回退到点词前的整句查询。"""
         self.text.tag_config("back_sent", foreground=_ui.ACCENT,
-                             font=("Segoe UI", 10, "underline"))
+                             font=_ui.F_LINK_SMALL)
         self.text.insert("end", "← 返回整句", "back_sent")
         self.text.tag_bind("back_sent", "<Button-1>",
                            lambda e: self._back_to_sentence())

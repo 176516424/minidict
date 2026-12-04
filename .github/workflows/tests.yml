@@ -37,7 +37,8 @@ jobs:
             'test_richweb.py',
             'test_select.py',
             'test_snip_popup.py',
-            'test_tips.py'
+            'test_tips.py',
+            'test_ui_round2.py'
           )
           foreach ($t in $tests) {
             Write-Host "== $t =="

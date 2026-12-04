@@ -206,15 +206,15 @@ class SentenceMixin:
         # 名词蓝（默认实词色）、动词绿、形容/副词紫；色标见标题下的图例行
         phrase = next((w for w, k, _ in rows if k == "词组"), "")
         phr_words = set(phrase.casefold().split()) if phrase else set()
-        self.text.tag_config("sv_hl", font=(_ui.FONT_FAMILY, 14, "bold"),
+        self.text.tag_config("sv_hl", font=_ui.F_SENT_BOLD,
                              foreground=_ui.ACCENT_ORANGE)
-        self.text.tag_config("sv_w", font=("Segoe UI", 14),
+        self.text.tag_config("sv_w", font=_ui.F_SENT,
                              foreground=POS_COLOR["名"])
-        self.text.tag_config("sv_v", font=("Segoe UI", 14),
+        self.text.tag_config("sv_v", font=_ui.F_SENT,
                              foreground=POS_COLOR["动"])
-        self.text.tag_config("sv_m", font=("Segoe UI", 14),
+        self.text.tag_config("sv_m", font=_ui.F_SENT,
                              foreground=POS_COLOR["形"])
-        self.text.tag_config("sv_stop", font=(_ui.FONT_FAMILY, 14),
+        self.text.tag_config("sv_stop", font=_ui.F_SENT,
                              foreground=_ui.INK_DISABLED)
         for m in re.finditer(r"[A-Za-z][A-Za-z'-]*", text):
             t = m.group(0)
@@ -300,7 +300,7 @@ class SentenceMixin:
                         pos_tag = f"pos_{pos}"
                         try:
                             self.text.tag_config(
-                                pos_tag, font=("Segoe UI", 10),
+                                pos_tag, font=_ui.F_SENT_SMALL,
                                 foreground=POS_COLOR[pos])
                         except tk.TclError:
                             pos_tag = "dict"

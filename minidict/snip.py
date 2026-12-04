@@ -135,7 +135,7 @@ class SnipMixin:
                 pass
         # 提示条（深色衬底保证任意背景下可读）
         cv.create_rectangle(vw // 2 - 230, 24, vw // 2 + 230, 58,
-                            fill="#000000", outline="", stipple="gray50")
+                            fill=_ui.OVERLAY_DIM, outline="", stipple="gray50")
         cv.create_text(vw // 2, 41, text="拖拽框选要识别的区域（Esc 取消）",
                        fill=_ui.BG_WHITE, font=(_ui.FONT_FAMILY, 14))
         ov.lift()
@@ -145,7 +145,7 @@ class SnipMixin:
 
         def on_press(e):
             state["x0"], state["y0"] = e.x, e.y
-            state["rect"] = cv.create_rectangle(e.x, e.y, e.x, e.y, outline="#ff3333", width=2)
+            state["rect"] = cv.create_rectangle(e.x, e.y, e.x, e.y, outline=_ui.MARK_RED, width=2)
 
         def on_move(e):
             if state["rect"] is not None:
@@ -226,7 +226,7 @@ class SnipMixin:
                 except Exception:
                     pass
                 tk.Label(busy, text="正在识别…", bg=_ui.BG_WHITE, fg=_ui.INK_MUTED,
-                         font=("Segoe UI", 12), padx=14, pady=8,
+                         font=_ui.F_ENTRY, padx=14, pady=8,
                          relief="solid", bd=1).pack()
                 busy.wm_geometry(f"+{(bbox[0] + bbox[2]) // 2 - 55}"
                                  f"+{(bbox[1] + bbox[3]) // 2 - 20}")
@@ -394,7 +394,7 @@ class SnipMixin:
         tk.Label(head, text="📷 ", bg=_ui.BG_WHITE).pack(side="left")
         raw = text if len(text) <= 48 else text[:48] + "…"
         tk.Label(head, text=raw, bg=_ui.BG_WHITE, fg=_ui.INK_SOFT,
-                 font=("Segoe UI", 11, "bold"), wraplength=380, justify="left"
+                 font=_ui.F_POP_TEXT, wraplength=380, justify="left"
                  ).pack(side="left", fill="x", expand=True)
 
         def copy_text():
@@ -406,7 +406,7 @@ class SnipMixin:
 
         copy_btn = tk.Button(head, text="复制原文", command=copy_text,
                              relief="flat", bg=_ui.SEL_BLUE, fg=_ui.ACCENT,
-                             font=("Segoe UI", 9), cursor="hand2")
+                             font=_ui.F_MINI, cursor="hand2")
         copy_btn.pack(side="right", padx=(6, 0))
 
         # 逐词释义
@@ -414,9 +414,9 @@ class SnipMixin:
             line = tk.Frame(frm, bg=_ui.BG_WHITE)
             line.pack(fill="x", pady=(5, 0))
             tk.Label(line, text=w, bg=_ui.BG_WHITE, fg=_ui.ACCENT,
-                     font=("Segoe UI", 13, "bold")).pack(side="left")
-            tk.Label(line, text=zh, bg=_ui.BG_WHITE, fg="#444444",
-                     font=("Microsoft YaHei", 11), wraplength=340,
+                     font=_ui.F_POP_HEAD).pack(side="left")
+            tk.Label(line, text=zh, bg=_ui.BG_WHITE, fg=_ui.INK_DEF_ALT,
+                     font=_ui.F_CJK_BODY, wraplength=340,
                      justify="left", anchor="w").pack(side="left", fill="x",
                                                       expand=True, padx=(8, 0))
 
@@ -433,8 +433,8 @@ class SnipMixin:
         tk.Button(foot, text="主窗查看完整释义", command=open_main, relief="flat",
                   bg=_ui.SEL_BLUE, fg=_ui.ACCENT, font=(_ui.FONT_FAMILY, 9),
                   cursor="hand2").pack(side="left")
-        tk.Label(foot, text="Esc 关闭", bg=_ui.BG_WHITE, fg="#999999",
-                 font=("Segoe UI", 9)).pack(side="right")
+        tk.Label(foot, text="Esc 关闭", bg=_ui.BG_WHITE, fg=_ui.INK_HINT,
+                 font=_ui.F_MINI).pack(side="right")
 
         # 定位：框选区域下方；放不下则上方；按选区所在屏幕钳制在屏内
         # （选区在主屏 → 钳到主屏；在副屏 → 钳到整个虚拟屏，

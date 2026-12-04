@@ -22,6 +22,8 @@ import tkinter as tk
 from html.parser import HTMLParser
 from tkinter import font as tkfont
 
+from minidict import ui as _ui
+
 # ---- 极简 CSS：只认 color/background(-color)/font-weight/font-style/
 # font-size/text-decoration；选择器只认 .class 与元素名 ----
 _CSS_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
@@ -100,12 +102,13 @@ class _Sink:
             text._rich_images = {}            # PhotoImage 持引用防 GC
         self.images = text._rich_images
         self._img_n = 0
-        # 基线字体（从 Text 实际字体取 family/size）
+        # 基线字体（从 Text 实际字体取 family/size）；取不到时退回设计令牌，
+        # 不写死 family/size 字面量（样式收口：唯一来源是 ui.py）
         try:
             f = tkfont.Font(font=text.cget("font"))
             self.family, self.base_size = f.actual("family"), f.actual("size")
         except Exception:
-            self.family, self.base_size = "Segoe UI", 12
+            self.family, self.base_size = _ui.F_ENTRY[0], _ui.F_ENTRY[1]
         self.list_n = 0                       # ol 计数
         self._at_bol = True                   # 光标是否在行首（显式维护，比
         self._ends_ws = False                 # index 推断可靠：end-1c lineend
@@ -152,7 +155,7 @@ class _Sink:
             if off:
                 opts["offset"] = off
             if style.get("link"):
-                opts["foreground"] = style.get("fg") or "#1a5fb4"
+                opts["foreground"] = style.get("fg") or _ui.ACCENT
                 opts["underline"] = True
             self.text.tag_config(name, **opts)
         except Exception:
@@ -351,7 +354,7 @@ class _Parser(HTMLParser):
         elif tag == "sub":
             style["sub"] = True
         elif tag in ("code", "tt"):
-            style["fg"] = style.get("fg") or "#8a2b2b"
+            style["fg"] = style.get("fg") or _ui.LINK_DARK_RED
         elif tag.startswith("h") and len(tag) == 2 and tag[1].isdigit():
             s.newline()
             style["bold"] = True

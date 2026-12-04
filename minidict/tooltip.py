@@ -24,6 +24,11 @@ class ToolTip:
         widget.bind("<ButtonPress>", self._cancel, add="+")   # 点按即收
         widget.bind("<Destroy>", lambda e: self._cancel(), add="+")
 
+    def set_text(self, text: str) -> None:
+        """更新提示文本（底栏提示随窗宽切换长短时复用同一个 ToolTip，
+        避免每次重建累积 <Enter> 绑定）。"""
+        self._text = text
+
     def _schedule(self, _event=None):
         self._cancel()
         self._after_id = self._widget.after(_DELAY_MS, self.showtip)
@@ -46,7 +51,7 @@ class ToolTip:
         lbl = tk.Label(
             tip, text=self._text, justify="left",
             background=_ui.BG_PAGE, foreground=_ui.INK_SOFT,
-            font=(_ui.FONT_FAMILY, 9), relief="solid", borderwidth=1,
+            font=_ui.F_MINI, relief="solid", borderwidth=1,
             padx=6, pady=3,
         )
         lbl.pack()

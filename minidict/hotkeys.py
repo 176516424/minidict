@@ -234,3 +234,42 @@ def status_hint(bindings=None) -> str:
     if sys.platform == "win32":
         return "全局热键：" + " | ".join(labels(bindings))
     return "应用内快捷键：" + " | ".join(labels(bindings))
+
+
+# 底栏窄槽位用的短名（完整名见 ACTION_NAMES）：底栏只有一行，
+# 「Ctrl+Alt + S 截图 / M 唤回 / D 划词」比完整三串省一半宽度
+SHORT_NAMES = {"snip": "截图", "show": "唤回", "select": "划词"}
+
+
+def compact_hint(bindings=None, verbose: bool = True) -> str | None:
+    """三动作共用同一修饰键前缀时压缩为一行（底栏槽位专用）。
+
+    verbose=True：``Ctrl+Alt + S 截图 / M 唤回 / D 划词``（宽窗，带动作名）；
+    verbose=False：``Ctrl+Alt S/M/D``（720 默认窗，四个入口+统计已占大半
+    宽度，带动作名放不下；完整对应关系挂 hover 提示与欢迎页）。
+    任一动作前缀不同、主键重复或键描述非法时返回 None——调用方退回
+    status_hint 完整文案，绝不为了压缩而改写用户的真实键位。
+
+    Args:
+        bindings: build_bindings() 的结果；None 时取默认绑定。
+        verbose: 是否带动作短名。
+    Returns:
+        压缩文案或 None。
+    """
+    b = bindings if bindings is not None else _default_bindings()
+    spec = {action: label for action, _m, _v, label in b}
+    if any(a not in spec for a in ACTION_NAMES):
+        return None
+    parts = [spec[a].split("+") for a in ACTION_NAMES]
+    if any(len(p) < 2 for p in parts):
+        return None
+    mods = "+".join(parts[0][:-1])
+    if any("+".join(p[:-1]) != mods for p in parts):
+        return None
+    keys = [p[-1] for p in parts]
+    if len({k.upper() for k in keys}) != len(keys):
+        return None
+    if not verbose:
+        return f"{mods} " + "/".join(keys)
+    return mods + " + " + " / ".join(
+        f"{k} {SHORT_NAMES.get(a, a)}" for k, a in zip(keys, ACTION_NAMES))
