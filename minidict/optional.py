@@ -1,6 +1,6 @@
 """可选第三方库加载器：优先 pip 环境，否则从 vendor/wheels 解压到运行缓存。
 
-三库（simplemma / rapidfuzz / symspellpy）都是可选加速：
+可选加速库与富文本渲染依赖均按需加载：
 - 已 pip 安装：直接 import；
 - 未安装：选兼容当前解释器的 wheel，解压到用户缓存的 pyXY 目录并挂 sys.path[0]；
 - 任何一步失败：静默返回 False，调用方按零依赖路径继续。
@@ -31,13 +31,17 @@ def _platform_cache_dir() -> str:
 
 
 def _wheel_matches(fname: str, pyXY: str) -> bool:
-    """判断 wheel 文件名是否兼容当前解释器（简化标签匹配，覆盖本打包集合）。"""
+    """判断 wheel 文件名是否兼容当前解释器与操作系统（覆盖本打包集合）。"""
     stem = fname[:-4] if fname.endswith(".whl") else fname
     parts = stem.split("-")
     if len(parts) < 5:
         return False
     py_tag, abi_tag, plat_tag = parts[-3], parts[-2], parts[-1]
     if plat_tag not in ("win_amd64", "any"):
+        return False
+    # win_amd64 wheel 含 Windows 原生二进制；Linux/macOS 或 32 位 Python
+    # 即使能导入其中的 .py 文件，也不能据此判定 Tkhtml/OCR runtime 可用。
+    if plat_tag == "win_amd64" and (os.name != "nt" or sys.maxsize <= 2**32):
         return False
     minor = int(pyXY[1:])  # pyXY 形如 "312" → minor 是 "12"
     py_ok = py_tag in (f"py{pyXY}", "py3", "py2.py3", f"cp{pyXY}", "py39") or (

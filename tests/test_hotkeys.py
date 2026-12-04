@@ -3,6 +3,9 @@
 
 运行：DISPLAY=:99 python3 tests/test_hotkeys.py
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import os
 import sys
 import time
@@ -139,6 +142,7 @@ if sys.platform == "win32":
 print("== 截图取词热键链路：隐藏主窗 -> 选区 -> OCR -> 恢复 ==")
 # 注入固定 OCR 结果（不抓真实桌面：真人用机器上屏幕内容不可控，天然不稳定）
 from minidict import ocr as _ocrmod
+_ocrmod.ensure_runtime = lambda: True
 _ocrmod.grab_screen = lambda bbox: "fake-image-bytes"
 _ocrmod.ocr_text = lambda img: "study v./n. study; research"
 root.update()

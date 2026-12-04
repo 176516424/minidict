@@ -10,8 +10,6 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from PIL import Image, ImageTk
-
 from minidict import ui as _ui
 from minidict.dictlib import HAS_CJK
 

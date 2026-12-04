@@ -5,6 +5,9 @@
 可用分支、fuzzy 两种分支、清掉 fake 后的降级不变量。
 运行：python tests/test_optional.py
 """
+
+from _test_bootstrap import configure_console
+configure_console()
 import difflib
 import os
 import sys
@@ -34,6 +37,14 @@ try:
     check("不存在的 dist 返回 False 且不抛异常", got, False)
 except Exception as exc:
     check("不存在的 dist 返回 False 且不抛异常", f"抛异常: {exc}", False)
+
+print("== 1b. wheel 平台标签 ==")
+_pyXY = f"{sys.version_info.major}{sys.version_info.minor}"
+check("通用 py3-none-any wheel 匹配", optional._wheel_matches(
+    "probe-1.0-py3-none-any.whl", _pyXY), True)
+check("win_amd64 wheel 仅匹配 64 位 Windows", optional._wheel_matches(
+    "probe-1.0-py3-none-win_amd64.whl", _pyXY),
+      os.name == "nt" and sys.maxsize > 2**32)
 
 print("== 2. lemmatize 对非英文返回 None ==")
 lemma.reset()

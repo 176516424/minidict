@@ -48,4 +48,4 @@ jobs:
 
       - name: Compile check
         shell: pwsh
-        run: python -m py_compile minidict/*.py
+        run: python -m compileall -q minidict
