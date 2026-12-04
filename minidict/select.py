@@ -14,7 +14,8 @@
 6. 文本进查词管线：短文本直接查（含短语整体查询），长句进句子视图。
 
 与截图取词（snip）的差异：不隐藏主窗、无 OCR、无选区弹窗；
-查完把主窗提到前台让用户直接看结果（对标 Lingoes「光标翻译」的交互结果）。
+词/短语查完在鼠标附近弹无边框气泡直接显示释义（对标 GoldenDict 弹窗，
+主窗保持后台不抢焦点，气泡内可发音 / 进主窗看完整结果），长句进主窗句视图。
 
 已知局限（有意取舍，见 README）：
 - 目标程序必须响应 Ctrl+C 复制（极少数终端 / 只读查看器不支持）；
@@ -284,25 +285,190 @@ class SelectMixin:
     # ---------- 结果分流 ----------
 
     def _select_use_text(self, text: str):
-        """选中文本进查词管线：主窗提亮到前台，词/短语直接查，长句进句视图。"""
+        """选中文本进查词管线：词/短语弹气泡直接显示释义（主窗保持后台），
+        长句进主窗句子视图。"""
         mode, query = classify(text)
         shown = text if len(text) <= 40 else text[:40] + "…"
-        self._select_show(f"划词：{shown}", ok=True)
-        # 主窗提到前台（结果直接可见；对标 GoldenDict 划词弹窗的即时反馈）
-        try:
-            self.root.deiconify()
-            self.root.lift()
-            self._focus_entry()
-        except tk.TclError:
-            pass
+        # 直接写状态栏（不走 _select_show：主窗保持后台，由气泡承载展示）
+        self.msg.config(text=f"划词：{shown}", foreground="#555555")
         self._qlog_source = "select"
         if mode == "sentence":
             tokens = [t for t in re.split(r"\s+", text) if t]
+            try:
+                self.root.deiconify()
+                self.root.lift()
+                self._focus_entry()
+            except tk.TclError:
+                pass
             self._show_sentence(text, tokens)
-        else:
-            # 单词 / 短语整体查询：输入框完整回填（与 snip 同口径）
-            self.var.set(text)
-            self._render_results(query, record=True)
+            return
+        # 单词 / 短语：主窗后台渲染完整结果（历史/日志照记），前台弹气泡
+        self.var.set(text)
+        self._render_results(query, record=True)
+        self._show_select_popup(text, query)
+
+    # ---------- 气泡弹窗（划词即时释义，对标 GoldenDict 弹窗） ----------
+
+    def _popup_lookup(self, word: str):
+        """气泡用的轻量查询：[(库名/词头, 释义文本)]；中文走反查，
+        全部落空给拼写建议（tag=sugg）。"""
+        out = []
+        if HAS_CJK.search(word):
+            for d in self._active_dicts():
+                for w, seg in d.search_zh(word, 8):
+                    out.append((w, seg))
+            return out[:8]
+        for d in self._active_dicts():
+            if getattr(d, "_mgr", None) is not None:
+                continue
+            found = d.lookup(word)
+            if not found and " " in word:
+                found = self._phrase_entries(d, word)
+            if found:
+                entries = found if isinstance(found, (list, tuple)) else [found]
+                for e in entries[:4]:
+                    if isinstance(e, str):
+                        out.append((d.name, e))
+                    else:
+                        out.append((d.name, getattr(e, "definition", "") or str(e)))
+        if not out:
+            sugg = []
+            for d in self._active_dicts():
+                sugg.extend(d.suggest(word, 5))
+            return [("sugg", s) for s in
+                    sorted(dict.fromkeys(sugg), key=len)[:5]]
+        return out[:4]
+
+    def _show_select_popup(self, word: str, query: str):
+        """在鼠标附近弹无边框气泡：词头 + 各库释义（截断）+ 发音/主窗/关闭。"""
+        import sys as _sys
+        win = getattr(self, "_sel_popup", None)
+        if win is not None:
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+        self._sel_popup = None
+        win = tk.Toplevel(self.root)
+        self._sel_popup = win
+        win.wm_overrideredirect(True)
+        win.configure(bg="#8a8a8a")           # 1px 边框效果
+        inner = tk.Frame(win, bg="white")
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        txt = tk.Text(inner, font=("Segoe UI", 11), bg="white", fg="#1a1a1a",
+                      relief="flat", bd=0, highlightthickness=0, wrap="word",
+                      padx=10, pady=6, cursor="arrow", width=46, height=3)
+        txt.pack(fill="both", expand=True)
+        self._sel_popup_text = txt
+
+        txt.insert("end", word + "\n", "hw")
+        txt.tag_config("hw", font=("Segoe UI", 13, "bold"), foreground="#1a3c6e")
+        results = self._popup_lookup(word)
+        sugg_shown = False
+        for name, body in results:
+            if name == "sugg":
+                if not sugg_shown:
+                    txt.insert("end", "未找到，是不是想查：\n", "hint")
+                    sugg_shown = True
+                tg = f"sugg_{name}_{id(body)}"
+                txt.insert("end", body, (tg, "word"))
+                txt.insert("end", "　")
+                txt.tag_bind(tg, "<Button-1>",
+                             lambda e, ww=body: self._show_select_popup(ww, ww))
+                txt.tag_bind(tg, "<Enter>", lambda e: txt.config(cursor="hand2"))
+                txt.tag_bind(tg, "<Leave>", lambda e: txt.config(cursor="arrow"))
+            else:
+                txt.insert("end", f"「{name}」\n", "dict")
+                txt.insert("end", body[:360] + ("\n…" if len(body) > 360 else "\n"), "def")
+        txt.tag_config("dict", foreground="#555555",
+                       font=("Segoe UI", 9))
+        txt.tag_config("def", font=("Segoe UI", 11))
+        txt.tag_config("word", foreground="#1a3c6e",
+                       font=("Segoe UI", 11, "underline"))
+        txt.config(state="disabled")
+
+        bar = tk.Frame(inner, bg="#f0f0f0")
+        bar.pack(fill="x", side="bottom")
+        tk.Button(bar, text="🔊 发音", bd=0, bg="#f0f0f0", relief="flat",
+                  font=("Segoe UI", 9), command=self._speak).pack(side="left")
+        tk.Button(bar, text="⤢ 主窗完整结果", bd=0, bg="#f0f0f0", relief="flat",
+                  font=("Segoe UI", 9), command=self._popup_to_main).pack(side="left")
+        tk.Button(bar, text="✕", bd=0, bg="#f0f0f0", relief="flat",
+                  font=("Segoe UI", 9), command=lambda: self._popup_close()).pack(side="right")
+
+        # 行数自适应：3–12 行封顶
+        try:
+            lines = int(txt.index("end-1c").split(".")[0])
+            txt.config(height=max(3, min(12, lines)))
+        except Exception:
+            pass
+
+        # 定位：鼠标光标附近，clamp 到屏幕内
+        x = y = None
+        if _sys.platform == "win32":
+            try:
+                import ctypes
+
+                class _PT(ctypes.Structure):
+                    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+                p = _PT()
+                ctypes.windll.user32.GetCursorPos(ctypes.byref(p))
+                x, y = p.x, p.y
+            except Exception:
+                pass
+        win.update_idletasks()
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        x = (sw - w) // 2 if x is None else x + 12
+        y = (sh - h) // 2 if y is None else y + 18
+        win.wm_geometry(f"+{max(0, min(x, sw - w - 8))}+{max(0, min(y, sh - h - 8))}")
+        win.lift()
+        win.focus_force()
+
+        def _close(*_a):
+            if getattr(self, "_sel_popup", None) is win:
+                self._sel_popup = None
+                self._sel_popup_text = None
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+
+        self._popup_close = _close
+        for wd in (win, inner, txt):
+            wd.bind("<Escape>", _close)
+        win.protocol("WM_DELETE_WINDOW", _close)
+
+        def _poll():
+            # 焦点离开气泡（点回工作窗口）即自动关闭
+            if getattr(self, "_sel_popup", None) is not win:
+                return
+            try:
+                cur = win.focus_get()
+            except Exception:
+                cur = None
+            if cur is None:
+                _close()
+                return
+            win.after(250, _poll)
+
+        win.after(500, _poll)
+
+    def _popup_to_main(self):
+        """气泡 → 主窗完整结果（主窗已在后台渲染，直接唤起聚焦）。"""
+        self._popup_close()
+        self._show_main()
+
+    def _popup_close(self):
+        win = getattr(self, "_sel_popup", None)
+        if win is not None:
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+        self._sel_popup = None
+        self._sel_popup_text = None
 
     def _select_show(self, text: str, ok: bool):
         """状态栏反馈；主窗隐藏时也提亮，保证用户能看到结果或错误。"""

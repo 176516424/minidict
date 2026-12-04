@@ -237,6 +237,18 @@ if has_gui:
     check_true("主窗前台提示引导文案", "前台" in app.msg.cget("text"))
     app._show_main, selmod.foreground_title = _real_show, _real_fg
 
+    # 4m. 词模式 → 气泡弹窗（主窗保持后台）；气泡关闭后引用清空
+    app._popup_close()
+    root.withdraw()
+    root.update()
+    app._select_use_text("dictionary")
+    check_true("词模式弹出气泡", getattr(app, "_sel_popup", None) is not None)
+    check_true("主窗保持后台不抢焦点", root.state() == "withdrawn")
+    ptxt = getattr(app, "_sel_popup_text", None)
+    check_true("气泡含词头", ptxt is not None and "dictionary" in ptxt.get("1.0", "end"))
+    app._popup_close()
+    check_true("气泡关闭后引用清空", getattr(app, "_sel_popup", None) is None)
+
     root.destroy()
 
 print(f"\n{PASS} passed, {FAIL} failed")
