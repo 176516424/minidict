@@ -149,12 +149,15 @@ class RenderMixin:
             self._insert_definition(defi)
 
     def _insert_rich_entry(self, html: str, dname: str) -> bool:
-        """MDX 词条富文本渲染（HTML 子集 + MDD 图片/音频 + 同名 CSS）。
-
-        从 _active_dicts 里按名取 dict 挂资源与样式表；任何异常/零产出
-        返回 False，调用方回退纯文本管线（兼容现有设计的关键路径）。"""
+        """MDX 词条富文本渲染，三级引擎回退：
+        ① tkinterweb（Tkhtml3 内核，MDict 同款，HTML4+CSS2.1 全兼容）；
+        ② 自研 htmlrich（HTML 子集）；
+        ③ 返回 False → 调用方回退纯文本管线。
+        """
         if not hasattr(self, "text"):
             return False
+        if not (html or "").strip():
+            return False                     # 空 HTML 直接回退纯文本，不弹空 frame
         d = None
         try:
             for cand in self._active_dicts():
@@ -164,6 +167,16 @@ class RenderMixin:
         except Exception:
             d = None
         resolver = getattr(d, "resource", None) if d is not None else None
+
+        # ① Tkhtml 引擎（可用即用——CSS/表格/列表/图片全支持）
+        from minidict import richweb
+        if richweb.available():
+            try:
+                return self._insert_web_entry(html, dname, d, resolver)
+            except Exception:
+                pass
+
+        # ② 自研子集渲染
         css = getattr(d, "css", "") or ""
         from minidict import audio as _audio
         from minidict import htmlrich as _hr
@@ -183,6 +196,71 @@ class RenderMixin:
         except Exception:
             return False
         return bool(produced)
+
+    def _rich_frames_cleanup(self):
+        """销毁此前嵌入结果区的 HtmlFrame（Text.delete 只移除显示不销毁 widget）。"""
+        for f in getattr(self, "_rich_frames", []):
+            try:
+                f.destroy()
+            except tk.TclError:
+                pass
+        self._rich_frames = []
+
+    def _insert_web_entry(self, html: str, dname: str, d, resolver) -> bool:
+        """Tkhtml 引擎渲染：HtmlFrame(shrink) 嵌入 Text，宽度随结果区同步。"""
+        from minidict import richweb
+
+        def _on_sound(path: str):
+            data = None
+            if resolver is not None:
+                try:
+                    data = resolver(path)
+                except Exception:
+                    data = None
+            if data:
+                from minidict import audio
+                audio.play(data)
+
+        def _goto(word: str):
+            goto = getattr(self, "_goto_word", None)
+            if goto:
+                goto(word)
+
+        if not hasattr(self, "_rich_frames"):
+            self._rich_frames = []
+        if dname:
+            self.text.insert("end", f"〔{dname}〕\n", "dict")
+        frame = richweb.create(self.text, resolver=resolver,
+                               on_sound=_on_sound, on_lookup=_goto)
+        self._rich_frames.append(frame)
+        # 固定宽度包裹层：Oxford 嵌套 span 无宽度约束不换行；
+        # textwrap=True（richweb.create 内已设）+ width 层双保险
+        try:
+            w = self.text.winfo_width() or self.text.winfo_reqwidth() or 760
+        except tk.TclError:
+            w = 760
+        inner_w = max(320, w - 24)
+        richweb.load_html(frame, f'<div style="width:{inner_w}px">{html}</div>')
+        self.text.window_create("end", window=frame)
+        self.text.insert("end", "\n")
+        # 宽度跟随结果区（绑一次；全部 rich frames 一起同步）
+        if not getattr(self, "_rich_width_bound", False):
+            self._rich_width_bound = True
+
+            def _sync(_e=None, self=self):
+                try:
+                    tw = self.text.winfo_width() - 24
+                except tk.TclError:
+                    return
+                if tw < 320:
+                    return
+                for f in getattr(self, "_rich_frames", []):
+                    try:
+                        f.configure(width=max(320, tw))
+                    except tk.TclError:
+                        pass
+            self.text.bind("<Configure>", _sync, add=True)
+        return True
 
     def _insert_headword(self, hw: str):
         """词头渲染：间隔点用次要色（cre·den·tial）。"""

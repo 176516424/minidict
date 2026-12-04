@@ -1264,6 +1264,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
                     results.append((d.name, found))
 
         if clear:
+            self._rich_frames_cleanup()      # 先销毁嵌入的 HtmlFrame 再清 Text
             self.text.delete("1.0", "end")
             # 从句视图点词进来：顶部给返回链接（渲染后即消费，防残留）
             back = getattr(self, "_back_to_sent", None)

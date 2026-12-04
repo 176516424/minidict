@@ -51,6 +51,14 @@
   气泡内 🔊 发音（复用 SAPI 离线 TTS）、⤢ 一键进主窗看完整结果、✕ 关闭；
   Esc 或焦点回到工作窗口自动关闭。**气泡不写主窗、不填输入框**——点击
   「⤢」此刻才回填主窗并查询（记历史）。长句仍进主窗句子视图。
+- **富文本引擎升级：tkinterweb（Tkhtml3 内核，MDict PC 同款）**——
+  用户建议引入开源 UI 库解决手搓子集渲染器的样式局限。HTML 4.01 +
+  CSS 2.1 全兼容（表格/列表/嵌套布局/图片）；vendor wheels 可选加载
+  （tkinterweb 4.25.5 纯 py + tkinterweb_tkhtml 2.3.0 win_amd64），
+  未装时自动回退自研 htmlrich、再回退纯文本，三级链不破坏零依赖底线。
+  资源经官方 request_func 拦截（文本 str/二进制 bytes 分型、锚点剥离、
+  外域 URL 不拦截），sound:// / bword:// 链接照常分发；HtmlFrame(shrink
+  +textwrap) 嵌结果区随窗口宽自适应；清理挂进所有 Text 清除点。
 - **富文本版式碎片化（用户实测 goddam 词条满屏空行）**：Oxford MDX 的
   HTML 源码带大量换行缩进，渲染器原样写入把 5990B 词条撕成 98 行碎片；
   ①按 HTML 标准空白折叠（连续空白合并单空格、行首空格丢弃）；②补

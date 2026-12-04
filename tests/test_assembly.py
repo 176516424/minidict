@@ -392,11 +392,14 @@ try:
     # == MDX 富文本词条（HTML 文章视图，兼容回退纯文本） ==
     print("== MDX 富文本渲染 ==")
     from minidict.dictlib import Entry
+    a._rich_frames_cleanup()
     a.text.delete("1.0", "end")
     a._insert_entry("fallback-txt", "Rich库",
                     Entry("w", "fallback-txt", {"html": "<p><b>rich-bold</b>释义</p>"}))
     out = a.text.get("1.0", "end")
-    check_true("富文本优先渲染", "rich-bold" in out and "fallback-txt" not in out)
+    check_true("富文本优先渲染（Tkhtml frame 嵌入）",
+               bool(getattr(a, "_rich_frames", None))
+               and bool(a.text.window_names()))
     check_true("富文本带库名标记", "〔Rich库〕" in out)
     a.text.delete("1.0", "end")
     a._insert_entry("plain-txt", "Rich库", Entry("w", "plain-txt"))

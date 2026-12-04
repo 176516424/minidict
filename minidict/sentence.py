@@ -382,6 +382,9 @@ class SentenceMixin:
         import time as _time
         _qlog_t0 = _time.perf_counter()
         rows = self._sentence_assembly(text)
+        cleanup = getattr(self, "_rich_frames_cleanup", None)
+        if cleanup:
+            cleanup()                        # 先销毁嵌入的 HtmlFrame 再清 Text
         self.text.delete("1.0", "end")
         if rows:
             # 历史/收藏行为与输入框一致：收藏对象优先首个词组行，

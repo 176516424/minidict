@@ -147,11 +147,17 @@ MiniDict **不随仓库分发任何词库文件**（词条内容有版权）。�
 
 MDX 词库不再一律转纯文本：**有 HTML 的词条走富文本渲染**（对标 GoldenDict-ng
 / MDict 的文章视图），观感差距最大的牛津类 MDX 保留原有的分层、音标、色彩
-与发音按钮版式。
+与发音按钮版式。渲染引擎三级回退：
 
-- **零第三方依赖**：自写 HTML 子集渲染器——粗斜下删、sup/sub、行内样式、
-  块级换行、ul/ol 列表、h1-h6、极简 CSS（`.class`/元素选择器的颜色、粗细、
-  字号、背景）；未知标签透传内容，畸形 HTML 绝不崩溃；
+1. **tkinterweb（推荐）**：Tkhtml3 内核——**MDict PC 版同款**，HTML 4.01 +
+   CSS 2.1 全兼容（表格/列表/图片/样式）。`pip download tkinterweb
+   tkinterweb-tkhtml` 两个 wheel 放 `vendor/wheels/` 即自动加载
+   （win_amd64；不入 git）；嵌入结果区随窗口宽度自适应重排；
+2. **自研 HTML 子集渲染器**：粗斜下删、sup/sub、行内样式、空白折叠、
+   `display:block` 分层、ul/ol、h1-h6、极简 CSS（`.class`/元素选择器）；
+   未知标签透传内容，畸形 HTML 绝不崩溃；
+3. **纯文本管线**：`definition` 纯文本原样保留（句视图、中文反查、划词
+   气泡、收藏全部不受影响）；任何异常或零产出自动回退到这级。
 - **MDD 资源按需读取**：`.mdx` 自动挂载同名 `.mdd`/`.css`（zip 导入时
   自动解包校验修复）；图片 PNG/GIF 内置解码、JPEG 可选 Pillow；缺失图标
   静默不占位，音频按钮仍可点（🔊），损坏资源标 🖼；
