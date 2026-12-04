@@ -80,8 +80,13 @@ sniplog.set_enabled(False)
 check("关闭后 begin 静默返回 None", sniplog.begin(), None)
 
 # crops：关闭时 save_crop 静默（begin 没开 run）
-from PIL import Image
-img = Image.new("RGB", (8, 8), "#123456")
+class _FakeCrop:
+    def save(self, path):
+        with open(path, "wb") as f:
+            f.write(b"fake image data")
+
+
+img = _FakeCrop()
 check("关闭后 save_crop 静默", sniplog.save_crop(img), None)
 sniplog.set_enabled(True)
 run4 = sniplog.begin()
