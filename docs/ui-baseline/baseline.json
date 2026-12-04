@@ -1,0 +1,27 @@
+{
+  "platform": "Windows-11-10.0.26100-SP0",
+  "dpi_system": 144,
+  "scaling_pct": 150,
+  "default_geometry": "640x680",
+  "minsize": [
+    560,
+    420
+  ],
+  "tk_font": "{Segoe UI} 12",
+  "fixed_queries": {
+    "02-hit-apple": "apple",
+    "03-miss-suggest": "applee",
+    "04-sentence": "please on hold"
+  },
+  "dicts_loaded": [
+    "builtin.csv",
+    "Oxford8.csv",
+    "O8C"
+  ],
+  "notes": [
+    "底栏同时承载：热键提示 hint + 词库管理/我的单词/历史/快捷键/日志/固定 六个按钮 + msg 瞬时消息",
+    "欢迎页热键提示已动态生成（UI-02）",
+    "词条动作按钮（复制/发音/收藏）嵌在结果 Text 内（UI-06 待抽离）",
+    "窄窗 <560px 仅隐藏热键提示与缩短固定按钮文案"
+  ]
+}
