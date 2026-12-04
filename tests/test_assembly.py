@@ -332,6 +332,49 @@ try:
     check("窄窗按钮另起一行真正靠右（原生 Frame / 宽 504 / 收藏在发音右侧）",
           layout, ("Frame", 504, True))
 
+    print("== ★ 词频星标不阻断 Oxford 分层解析 ==")
+    running_defi = ('run·ning ★ / ˈrʌnɪŋ ; NAmE ˈrʌnɪŋ / noun , adjective '
+                    'noun ★ [uncountable ]\n'
+                    '1 ★ the action or sport of running 跑；跑步（运动）\n'
+                    '◆ to go running 去跑步\n'
+                    '◆ running shoes 跑鞋')
+    a.text.delete("1.0", "end")
+    a._insert_entry(running_defi, "Oxford8.csv")
+    lines = a.text.get("1.0", "end").rstrip("\n").split("\n")
+    check_true("★词条: 首行是词头行（run·ning + 词库名）",
+               len(lines) > 0 and "run·ning" in lines[0]
+               and "Oxford8.csv" in lines[0])
+    check_true("★词条: 音标独占一行（含 NAmE）",
+               len(lines) > 1 and "ˈrʌnɪŋ" in lines[1] and "NAmE" in lines[1])
+    check_true("★词条: 无「★ /」残留", "★ /" not in a.text.get("1.0", "end"))
+    check_true("★词条: [uncountable ] 不在词头行",
+               "[uncountable" not in lines[0])
+    # a 词条双音标形态：首个音标块能切出、rest 不被吞
+    a_defi = ('a ★ / ə ; NAmE ə / / strong form eɪ strong form eɪ / '
+              '( also an ) indefinite article 不定冠词')
+    a.text.delete("1.0", "end")
+    a._insert_entry(a_defi, "Oxford8.csv")
+    a_lines = a.text.get("1.0", "end").rstrip("\n").split("\n")
+    check_true("a词条: 词头行含 a", a_lines and "a" in a_lines[0])
+    check_true("a词条: rest 未被吞（不定冠词释义在）",
+               "不定冠词" in a.text.get("1.0", "end"))
+
+    print("== 分隔线按可用宽度自适应 ==")
+    a.text.delete("1.0", "end")
+    a._insert_hr("sep")
+    hr_line = a.text.get("1.0", "2.end")
+    check_true("_insert_hr: 插入整行 ─ 不抛错",
+               hr_line.startswith("─") and hr_line.rstrip("\n").count("─") >= 20)
+    credential_defi = ('cre·den·tial / krəˈdenʃl ; NAmE krəˈdenʃl / verb '
+                       'credential sb ( NAmE) to provide sb with credentials '
+                       '提供证明书（或证件）')
+    a.text.delete("1.0", "end")
+    a._insert_entry(credential_defi, "Oxford8.csv")
+    a._insert_entry(credential_defi, "O8C")
+    check_true("credential 回归: 分层结构保留（词头行+音标行）",
+               any("cre·den·tial" in l for l in a.text.get("1.0", "end").split("\n"))
+               and "krəˈdenʃl" in a.text.get("1.0", "end"))
+
     root.destroy()
 finally:
     # 还原守卫文件（测试期间写入的历史等全部回滚）

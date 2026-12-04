@@ -351,7 +351,8 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
                 avail = max(1, (avail_width or 0) - 28)
                 # ttk.Frame 的 width 在 Windows 主题下被忽略；用原生 tk.Frame
                 # + pack_propagate(False) 撑满可用宽度，按钮 side=right 才真正靠右。
-                bar = tk.Frame(self.text, width=avail, height=26)
+                bar = tk.Frame(self.text, width=avail, height=26,
+                               bg=self.text.cget("background"))
                 bar.pack_propagate(False)
                 # 先收藏后发音 → side=right 下视觉顺序为 发音→收藏（收藏最右）
                 self.star_btn = ttk.Button(bar, text="☆ 加入我的单词", width=15,
@@ -404,13 +405,12 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
         top = ttk.Frame(root, padding=(14, 12, 14, 6))
         top.pack(fill="x", side="top")
         self.var = tk.StringVar()
-        # 查词紧贴输入框（拍板第 4 条）：同一行，输入框占满、按钮右贴
+        # 查词紧贴输入框（拍板第 4 条）：同一行。按钮先 pack（side=right）
+        # 固定占位，输入框后 pack 抢剩余空间——窄窗下按钮不再被压成图标。
         entryrow = ttk.Frame(top)
         entryrow.pack(fill="x")
-        self.entry = ttk.Entry(entryrow, textvariable=self.var, font=("Segoe UI", 18))
-        self.entry.pack(fill="x", expand=True, ipady=6, side="left")
+        self.entry = ttk.Entry(entryrow, textvariable=self.var, font=("Segoe UI", 14))
         search_btn = ttk.Button(entryrow, text="查词", command=self._do_search, width=8)
-        search_btn.pack(side="left", padx=(8, 0))
         # 截图取词并入搜索行（次要视觉：小字号/弱前景色，区别于主按钮）
         try:
             style.configure("Snap.TButton", font=("Segoe UI", 9),
@@ -419,7 +419,9 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
             pass
         snap_btn = ttk.Button(entryrow, text="📷 截图取词", style="Snap.TButton",
                               width=12, command=self._snip_capture)
-        snap_btn.pack(side="left", padx=(6, 0))
+        snap_btn.pack(side="right")
+        search_btn.pack(side="right", padx=(0, 6))
+        self.entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 8))
         # 输入联想（借鉴欧路 DicLibs::addNormalizedSuggestionList）
         self.tip_win = None
         self.tip_list = None
@@ -446,9 +448,9 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
         scroll.pack(fill="y", side="right")
         self.text.configure(yscrollcommand=scroll.set)
         # 词条分层排版（2026-12-03 规格）：
-        # 查询词 18 粗近黑 / 词典词头 14 粗 + 间隔点次要色 / 音标 12 灰 /
+        # 查询词 16 粗近黑 / 词典词头 14 粗 + 间隔点次要色 / 音标 12 灰 /
         # 词性句型 11 斜体灰 / 义项号 12 粗蓝 / 释义 12 / 中文独立灰行
-        self.text.tag_config("head", font=("Segoe UI", 18, "bold"),
+        self.text.tag_config("head", font=("Segoe UI", 16, "bold"),
                              foreground="#1a1a1a")            # 查询词（主词头）
         self.text.tag_config("word", font=("Segoe UI", 14, "bold"),
                              foreground="#1a5fb4")            # 可点词（词组行/反查/建议）
@@ -1265,7 +1267,7 @@ class MiniDictApp(SnipMixin, SubwindowMixin, RenderMixin, SentenceMixin):
         for idx, (dname, entries) in enumerate(results):
             if idx:
                 # 词库节间分隔：每库一节，不放大后续库的词头
-                self.text.insert("end", "─" * 64 + "\n", "sep")
+                self._insert_hr("sep")
             # 词库名由词条渲染层承载：Oxford 跟在词头行，非 Oxford 仍单独一行
             for e in entries:
                 self._insert_entry(e.definition, dname)

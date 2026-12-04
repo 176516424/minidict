@@ -205,15 +205,15 @@ class SentenceMixin:
         # 名词蓝（默认实词色）、动词绿、形容/副词紫；色标见标题下的图例行
         phrase = next((w for w, k, _ in rows if k == "词组"), "")
         phr_words = set(phrase.casefold().split()) if phrase else set()
-        self.text.tag_config("sv_hl", font=("Segoe UI", 15, "bold"),
+        self.text.tag_config("sv_hl", font=("Segoe UI", 14, "bold"),
                              foreground="#b14500")
-        self.text.tag_config("sv_w", font=("Segoe UI", 15),
+        self.text.tag_config("sv_w", font=("Segoe UI", 14),
                              foreground=POS_COLOR["名"])
-        self.text.tag_config("sv_v", font=("Segoe UI", 15),
+        self.text.tag_config("sv_v", font=("Segoe UI", 14),
                              foreground=POS_COLOR["动"])
-        self.text.tag_config("sv_m", font=("Segoe UI", 15),
+        self.text.tag_config("sv_m", font=("Segoe UI", 14),
                              foreground=POS_COLOR["形"])
-        self.text.tag_config("sv_stop", font=("Segoe UI", 15),
+        self.text.tag_config("sv_stop", font=("Segoe UI", 14),
                              foreground="#b0b0b0")
         for m in re.finditer(r"[A-Za-z][A-Za-z'-]*", text):
             t = m.group(0)
@@ -243,7 +243,7 @@ class SentenceMixin:
         self._call_head_actions()                   # 标题行尾，不是注释行之后
         self.text.insert("end", "\n", "def")
         self._render_pos_legend()
-        self.text.insert("end", "─" * 56 + "\n", "dict")
+        self._insert_hr("dict")
         self.text.insert("end", "整句不是词条；按原句顺序逐词注释"
                                 "（点击任意一行查完整词条）：\n", "dict")
         self._render_assembly_rows(rows, numbered=True)

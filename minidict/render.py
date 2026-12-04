@@ -31,7 +31,7 @@ class RenderMixin:
     # Oxford8.csv 是单行扁平文本；O8C.mdx 导出更碎（一 token 一行）。
     # 两者统一重组为扁平文本后按结构切块渲染；尾部重复词形+音标清理。
     _HEAD_IPA = re.compile(
-        r"^(?P<hw>[A-Za-z·][A-Za-z·'\-]*)\s+/(?P<ipa>[^/]+)/(?P<rest>.*)$", re.S)
+        r"^(?P<hw>[A-Za-z·][A-Za-z·'\-]*)\s+(?:★\s*)?/(?P<ipa>[^/]+)/(?P<rest>.*)$", re.S)
     _INLINE_SENSE = re.compile(r"(?:^|\s)(?P<num>\d+)\s+(?=[A-Za-z('（])")
     _POS_TAIL_REGION = re.compile(
         r"^(?P<pos>.*?\(\s*(?:NAmE|BrE)\s*\))\s+(?P<rest>.+)$", re.S)
@@ -150,6 +150,22 @@ class RenderMixin:
                 continue
             self.text.insert("end", p, "hw_sep" if p == "·" else "hw")
 
+    def _insert_hr(self, tag: str = "sep"):
+        """插入与结果区当前宽度等长的水平分隔线。
+
+        固定字符数在不同窗宽/字体 fallback 下或长或短（实测 1000px 下
+        64 个 ─ 只画到 60%）；这里按 ─ 的实测像素宽换算字符数，
+        winfo_width 取不到（withdrawn/早期）时回退 64。
+        """
+        import tkinter.font as tkfont
+        try:
+            char_w = tkfont.Font(font=self.text.cget("font")).measure("─") or 16
+            width = int(self.text.winfo_width() or self.text.winfo_reqwidth() or 0)
+            n = max(20, width // int(char_w)) if width > 1 else 64
+        except tk.TclError:
+            n = 64
+        self.text.insert("end", "─" * n + "\n", tag)
+
     def _insert_oxford_definition(self, defi: str, dname: str = ""):
         """Oxford 条目分层渲染。◆ 分段：首段是主段（词头/音标/词性/义项），
         其余段为例句或被 ◆ 隔开的后续义项（Oxford 导出里义项 2 常跟在
@@ -159,8 +175,8 @@ class RenderMixin:
         for si, seg in enumerate(segments):
             if si == 0:
                 self._insert_oxford_main(seg, dname)
-            elif re.match(r"^\d+\s+[A-Za-z('（]", seg):
-                # 被 ◆ 隔开的后续义项段（含尾部重复，先清理）
+            elif re.match(r"^\d+\s+(?:★\s*)?[A-Za-z('（]", seg):
+                # 被 ◆ 隔开的后续义项段（含尾部重复，先清理；★ 词频标容许出现）
                 self._insert_inline_sense(self._strip_tail_repeat(seg))
             else:
                 self._insert_example_segment(seg)
@@ -191,9 +207,15 @@ class RenderMixin:
         senses = list(self._INLINE_SENSE.finditer(rest))
         pos_part = rest[:senses[0].start()].strip() if senses else rest.strip()
         if pos_part:
+            # 词头词性段残留清理：「, adjective noun ★ [uncountable ]」→
+            # 剥词频星标与 [uncountable ] 类标签、去首尾标点，只留词性本身
+            pos_part = re.sub(r"★|\[[^\]]*\]", "", pos_part).strip(" ,;")
+        if pos_part:
             self._insert_pos_and_def(pos_part)
         for s in senses:
-            self._insert_inline_sense(rest[s.start():].strip())
+            # 义项号后紧邻的词频星标剥离（1 ★ the action… → 1 the action…）
+            self._insert_inline_sense(
+                re.sub(r"^(\d+)\s+★\s*", r"\1 ", rest[s.start():].strip()))
 
     def _insert_pos_and_def(self, part: str):
         """紧缩条目的词性/句型段：拆成 词性行 + 英文释义行 + 中文行。
@@ -218,7 +240,8 @@ class RenderMixin:
         m = re.match(r"^(\d+)\s+(.*)$", seg, re.S)
         if not m:
             return
-        num, rest = m.group(1), m.group(2)
+        # 义项号后紧邻的词频星标统一在此剥离（词头/主段/◆ 隔开段三条路径共用）
+        num, rest = m.group(1), re.sub(r"^★\s*", "", m.group(2))
         en, cn = self._split_cn(rest)
         lab = None
         ml = self._SENSE_LABEL.match(en)
@@ -232,12 +255,21 @@ class RenderMixin:
             self.text.insert("end", cn + "\n", "cn")
 
     def _insert_example_segment(self, seg: str):
-        """例句段：「He has all the credentials for the job. 他做这项工作完全够格。」"""
-        en, cn = self._split_cn(seg)
-        self.text.insert("end", "◆ ", "ex_mark")
-        self.text.insert("end", en + "\n", "ex")
-        if cn:
-            self.text.insert("end", cn + "\n", "cn")
+        """例句段：「He has all the credentials for the job. 他做这项工作完全够格。」
+        Oxford 导出会把无 ◆ 前缀的下一义项拼在段尾
+        （「running shoes 跑鞋\\n2 ★ the activity…」），逐行分派：
+        义项行交给 _insert_inline_sense，避免星标/编号混进例句行。"""
+        lines = [l.strip() for l in seg.split("\n") if l.strip()]
+        for j, line in enumerate(lines):
+            if j and re.match(r"^\d+\s+(?:★\s*)?[A-Za-z('（]", line):
+                self._insert_inline_sense(line)
+                continue
+            en, cn = self._split_cn(line)
+            if j == 0:
+                self.text.insert("end", "◆ ", "ex_mark")
+            self.text.insert("end", en + "\n", "ex")
+            if cn:
+                self.text.insert("end", cn + "\n", "cn")
 
     def _insert_definition(self, defi: str):
         prev_ex = False
