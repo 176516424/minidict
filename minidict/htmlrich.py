@@ -29,6 +29,7 @@ _CSS_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 _BLOCK = {"p", "div", "tr", "table", "ul", "ol", "h1", "h2", "h3",
           "h4", "h5", "h6", "blockquote", "hr"}
 _SOUND_SUFFIX = (".mp3", ".wav", ".mid", ".m4a", ".ogg")
+_WS_RE = re.compile(r"[ \t\n\f\v]+")
 
 _FONT_SIZE = re.compile(r"(\d+(?:\.\d+)?)\s*(px|pt)?")
 
@@ -107,8 +108,8 @@ class _Sink:
             self.family, self.base_size = "Segoe UI", 12
         self.list_n = 0                       # ol 计数
         self._at_bol = True                   # 光标是否在行首（显式维护，比
-        self.output = False                   # index 推断可靠：end-1c lineend
-                                              # 与 end-1c 恒相等，推断全失效）
+        self._ends_ws = False                 # index 推断可靠：end-1c lineend
+        self.output = False                   # 与 end-1c 恒相等，推断全失效）
 
     # ----- 样式合并与 Tk tag -----
     def cur_style(self) -> dict:
@@ -163,8 +164,19 @@ class _Sink:
             except Exception:
                 pass
             self._at_bol = True
+            self._ends_ws = False
 
     def write(self, data: str) -> None:
+        if not data:
+            return
+        # HTML 空白折叠：源码里的换行缩进是排版噪音，不是内容——
+        # 连续空白合并为单个空格；行首空格丢弃（防止满屏空行，实测
+        # Oxford MDX 5990B 词条被缩进撕成 98 行碎片）
+        data = _WS_RE.sub(" ", data.replace("\r", ""))
+        if self._at_bol:
+            data = data.lstrip(" ")
+        elif self._ends_ws and data.startswith(" "):
+            data = data[1:]                   # 上一段结尾空白 + 本段开头空白，只留一个
         if not data:
             return
         tag = self._tag_for(self.cur_style())
@@ -173,6 +185,7 @@ class _Sink:
                 self.text.insert("end", data)
             self.output = True
             self._at_bol = False
+            self._ends_ws = data.endswith(" ")
         except Exception:
             pass
 
@@ -313,6 +326,12 @@ class _Parser(HTMLParser):
         css_props.update(s.rules.get(tag, {}))
         _apply_props(style, css_props, s.base_size)
         _apply_props(style, self._inline_props(attrs.get("style", "")), s.base_size)
+        # display:block：Oxford 等 MDX 全用 <span display="block"> 做块级
+        # 分层（不认识它整篇会挤成一行）；CSS 规则里的 display 也认
+        disp = (attrs.get("display") or css_props.get("display") or "").lower()
+        if disp == "block" and tag not in _BLOCK:
+            s.newline()
+            style["_block"] = True
 
         if tag in ("b", "strong"):
             style["bold"] = True
@@ -403,7 +422,10 @@ class _Parser(HTMLParser):
             # 栈回退：找到最近的同名开标签（容忍未闭合标签）；找不到弹一层
             for i in range(len(s.stack) - 1, 0, -1):
                 if s.stack[i].get("_tag") == tag:
+                    was_block = any(st.get("_block") for st in s.stack[i:])
                     del s.stack[i:]
+                    if was_block:
+                        s.newline()       # display:block 元素闭合时换行
                     return
             if len(s.stack) > 1:
                 s.stack.pop()

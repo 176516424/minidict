@@ -205,6 +205,33 @@ if sys.platform != "win32":
 # 假 wav 头 + 非 Windows/失败路径均 False 且不抛
 check("损坏数据不抛异常", audio.play(b"RIFF", "wav") in (True, False), True)
 
+# ---------- 6. 空白折叠与 display:block（Oxford MDX 实测回归） ----------
+print("== 空白折叠 ==")
+text.delete("1.0", "end")
+hr.render_html(text, "<span class=\"h\">god·dam</span>\n      \n        "
+                     "<span class=\"z\">(</span>\n   also\n   ")
+c = text.get("1.0", "end").strip()
+check("缩进换行折叠成空格", "\n" in c, False)
+check_true("内容完整保留", "god·dam" in c and "( also" in c.replace("  ", " "))
+text.delete("1.0", "end")
+hr.render_html(text, "<p>a</p>   <p>b</p>")
+check("行首空格丢弃+块级换行", text.get("1.0", "end").strip(), "a\nb")
+text.delete("1.0", "end")
+hr.render_html(text, "x  <span>\t y  </span>")
+check("连续空白合并单空格", text.get("1.0", "end").strip(), "x y")
+
+print("== display:block ==")
+text.delete("1.0", "end")
+hr.render_html(text, '<span display="block" class="h">god·dam</span>'
+                     '<span display="block" class="s">sense</span>')
+check("display:block 开标签换行", text.get("1.0", "end").strip(),
+      "god·dam\nsense")
+text.delete("1.0", "end")
+hr.render_html(text, '<span class="top"><span display="block">inner</span></span>')
+check_true("display:block 闭标签换行",
+           "\n" in text.get("1.0", "end-1c"))
+check_true("嵌套 span 内容保留", "inner" in text.get("1.0", "end"))
+
 root.destroy()
 
 print(f"\n{PASS} passed, {FAIL} failed")
