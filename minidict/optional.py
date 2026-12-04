@@ -1,6 +1,6 @@
 """可选第三方库加载器：优先 pip 环境，否则从 vendor/wheels 解压到运行缓存。
 
-三库（simplemma / rapidfuzz / symspellpy）都是可选加速：
+可选加速库与富文本渲染依赖均按需加载：
 - 已 pip 安装：直接 import；
 - 未安装：选兼容当前解释器的 wheel，解压到用户缓存的 pyXY 目录并挂 sys.path[0]；
 - 任何一步失败：静默返回 False，调用方按零依赖路径继续。

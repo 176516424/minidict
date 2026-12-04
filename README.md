@@ -116,6 +116,10 @@ MiniDict **不随仓库分发任何词库文件**（词条内容有版权）。�
 
 支持 MDD 资源按需读取、音频播放、词条内跳转（`bword://`）。
 
+Windows x64 发行包内含 TkinterWeb 及 Tkhtml3 wheel；首次使用时会自动解压到用户缓存，
+无需联网或全局安装。没有匹配 wheel（例如 Linux/macOS）时会自动回退到自研渲染器。
+版本与校验和见 [`vendor/wheels/README.md`](vendor/wheels/README.md)。
+
 ---
 
 ## 界面一览
@@ -164,9 +168,9 @@ MiniDict **不随仓库分发任何词库文件**（词条内容有版权）。�
 
 ## 个性化设置
 
-### 可选加速库
+### 可选加速库与渲染引擎
 
-simplemma / RapidFuzz / symspellpy 为可选增强，从 `vendor/wheels/` 按需加载，缺失时静默降级，核心功能不受影响。
+simplemma / RapidFuzz / symspellpy 为可选增强，从 `vendor/wheels/` 按需加载，缺失时静默降级，核心功能不受影响。TkinterWeb/Tkhtml3 wheel 也放在此目录，用于 Windows x64 下渲染 MDX HTML；其它平台仍可通过 pip 环境使用，或自动回退到内置渲染器。
 
 | 库 | 解决什么 | 缺失时 |
 |----|----------|--------|
