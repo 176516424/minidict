@@ -130,7 +130,7 @@ if has_gui:
     app._select_inflight = 0
     root.update()
 
-    # 4b. 成功路径：注入「目标程序已复制」的剪贴板状态 -> poll 取词 + 恢复
+    # 4b. 成功路径：注入「目标程序已复制」的剪贴板状态 -> poll 弹气泡 + 恢复
     root.clipboard_clear()
     root.clipboard_append("KEEPME")
     root.update()
@@ -140,13 +140,13 @@ if has_gui:
     root.clipboard_append("dictionary")   # 模拟目标程序复制了选中词
     root.update()
     app._select_poll()                    # 直调一次：应命中变化并完成
-    check("poll 取到选中文本进输入框", app.var.get(), "dictionary")
+    check_true("poll 后弹出气泡", getattr(app, "_sel_popup", None) is not None)
     check_true("poll 状态栏划词反馈", app.msg.cget("text").startswith("划词"))
     check_true("poll 后重入标记复位", app._select_inflight == 0)
     check("原剪贴板文本已恢复", app._select_read_clip(), "KEEPME")
-    check_true("查词结果渲染", "dictionary" in app.text.get("1.0", "end").lower())
+    check_true("主窗不被自动填充（点击才进）", app.var.get() != "dictionary")
 
-    # 4c. 查询日志来源
+    # 4c. 查询日志来源（气泡自身记录 select）
     from minidict.querylog import get_log
     recent = get_log().recent(1)
     check_true("查询日志来源 select", recent and recent[0].get("source") == "select",
@@ -181,11 +181,15 @@ if has_gui:
     check_true("长句分流到句视图", len(rec) == 1 and rec[0].startswith("I really"))
     del app._show_sentence
 
-    # 4g. 词/短语管线：直调 use_text
+    # 4g. 词/短语管线：气泡展示；点「⤢ 主窗完整结果」才渲染主窗
+    app._popup_close()
     app._select_use_text("on hold")
-    check("短语整体进输入框", app.var.get(), "on hold")
+    check_true("短语弹出气泡", getattr(app, "_sel_popup", None) is not None)
+    check_true("气泡未回填主窗输入框", app.var.get() != "on hold")
+    app._popup_to_main()
+    check("点击后输入框回填", app.var.get(), "on hold")
     got = pump(8.0, lambda: "hold" in app.text.get("1.0", "end").lower())
-    check_true("短语查询结果渲染", "hold" in app.text.get("1.0", "end").lower())
+    check_true("点击后主窗查询结果渲染", "hold" in app.text.get("1.0", "end").lower())
 
     # 4h. 修饰键按住时延迟发送（真实链路主因回归：Ctrl+Alt+D 松键前发 Ctrl+C
     #     会被目标程序当成 Ctrl+Alt+C / Alt+C 吞掉）
@@ -225,7 +229,7 @@ if has_gui:
     app._select_prev_seq = seq_old
     app._select_deadline = 0
     app._select_poll()
-    check("同文本+序列号变化仍取词", app.var.get(), "dictionary")
+    check("同文本+序列号变化仍取词", getattr(app, "_sel_popup_word", None), "dictionary")
     check_true("同文本路径重入复位", app._select_inflight == 0)
 
     # 4k. 序列号不变且文本相同：维持超时（未复制）

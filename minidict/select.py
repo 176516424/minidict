@@ -331,9 +331,7 @@ class SelectMixin:
                 pass
             self._show_sentence(text, tokens)
             return
-        # 单词 / 短语：主窗后台渲染完整结果（历史/日志照记），前台弹气泡
-        self.var.set(text)
-        self._render_results(query, record=True)
+        # 单词 / 短语：只弹气泡展示；不渲染主窗、不填输入框（点「⤢」才进主窗）
         self._show_select_popup(text, query)
 
     # ---------- 气泡弹窗（划词即时释义，对标 GoldenDict 弹窗） ----------
@@ -379,6 +377,8 @@ class SelectMixin:
         self._sel_popup = None
         win = tk.Toplevel(self.root)
         self._sel_popup = win
+        self._sel_popup_word = word
+        self._sel_popup_query = query
         win.wm_overrideredirect(True)
         win.configure(bg="#8a8a8a")           # 1px 边框效果
         inner = tk.Frame(win, bg="white")
@@ -391,7 +391,18 @@ class SelectMixin:
 
         txt.insert("end", word + "\n", "hw")
         txt.tag_config("hw", font=("Segoe UI", 13, "bold"), foreground="#1a3c6e")
+        import time as _t
+        _t0 = _t.perf_counter()
         results = self._popup_lookup(word)
+        hit = bool(results) and results[0][0] != "sugg"
+        try:   # 气泡查询写行为日志（来源 select）；历史仅在进主窗时记
+            self.querylog.record(
+                word, kind="word", source="select", hit=hit,
+                n_results=sum(1 for n, _ in results if n != "sugg"),
+                dicts=[n for n, _ in results if n != "sugg"],
+                elapsed_ms=int((_t.perf_counter() - _t0) * 1000))
+        except Exception:
+            pass
         sugg_shown = False
         for name, body in results:
             if name == "sugg":
@@ -449,7 +460,12 @@ class SelectMixin:
         if vs[2] <= 0 or vs[3] <= 0:
             vs = (0, 0, win.winfo_screenwidth(), win.winfo_screenheight())
         px, py = _popup_pos(x, y, w, h, vs)
-        win.wm_geometry(f"+{px}+{py}")
+        # 与 snip 覆盖层同款写法：尺寸+位置一次给定（position-only 字符串
+        # 在部分 Tk/显示器组合下解释不一致，实测踩坑）
+        win.wm_geometry(f"{w}x{h}+{px}+{py}")
+        sellog.log("popup_pos", cursor=f"{x},{y}", vs=str(vs),
+                   size=f"{w}x{h}", pos=f"{px},{py}",
+                   dpi=round(win.winfo_fpixels("1i")))
         win.lift()
         win.focus_force()
 
@@ -483,8 +499,14 @@ class SelectMixin:
         win.after(500, _poll)
 
     def _popup_to_main(self):
-        """气泡 → 主窗完整结果（主窗已在后台渲染，直接唤起聚焦）。"""
+        """气泡 → 主窗完整结果：此刻才渲染主窗（回填输入框、记历史、完整渲染）。"""
+        word = getattr(self, "_sel_popup_word", None)
+        query = getattr(self, "_sel_popup_query", None) or word
         self._popup_close()
+        if not word:
+            return
+        self.var.set(word)
+        self._render_results(query, record=True)
         self._show_main()
 
     def _popup_close(self):
