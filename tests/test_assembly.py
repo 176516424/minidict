@@ -42,7 +42,7 @@ def check_true(name, cond):
 
 
 # ---- 守卫：测试前后根目录运行时 json 保持原样（可在测试中写，退出前还原） ----
-_GUARD_FILES = ["dicts.json", "history.json", "mywords.json", "hotkeys.json"]
+_GUARD_FILES = ["dicts.json", "history.json", "mywords.json", "practice.json", "hotkeys.json"]
 _snap = {}
 for _name in _GUARD_FILES:
     _p = os.path.join(ROOT, _name)
@@ -104,7 +104,7 @@ try:
     import tkinter as _tk
     check_true("工具菜单按钮存在", a.tools_btn.winfo_ismapped())
     menu = root.nametowidget(a.tools_btn.cget("menu"))
-    check("工具菜单 4 项（我的单词/历史/快捷键/日志）", menu.index("last") + 1, 4)
+    check("工具菜单 5 项（我的单词/卡片练习/历史/快捷键/日志）", menu.index("last") + 1, 5)
     kids = [w for w in a.pin_btn.master.winfo_children() if w.winfo_ismapped()]
     rightmost = max(w.winfo_x() + w.winfo_width() for w in kids)
     check_true("底栏控件不溢出窗口", rightmost <= a.pin_btn.master.winfo_width())

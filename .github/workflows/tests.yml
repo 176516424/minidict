@@ -33,6 +33,8 @@ jobs:
             'test_logprivacy.py',
             'test_offline_mt.py',
             'test_optional.py',
+            'test_practice.py',
+            'test_practice_ui.py',
             'test_querylog.py',
             'test_richweb.py',
             'test_select.py',

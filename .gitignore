@@ -13,6 +13,9 @@ dicts.json
 # 运行时生成（我的单词收藏，个人数据）
 mywords.json
 
+# 运行时生成（单词练习次数、熟悉度与逐次复习历史，个人数据）
+practice.json*
+
 # 运行时生成（查词历史，个人数据）
 history.json
 

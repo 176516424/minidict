@@ -61,7 +61,7 @@ def drain_mt(a, timeout: float = 8.0) -> bool:
     return False
 
 
-_GUARD_FILES = ["dicts.json", "history.json", "mywords.json", "hotkeys.json"]
+_GUARD_FILES = ["dicts.json", "history.json", "mywords.json", "practice.json", "hotkeys.json"]
 _snap = {}
 for _name in _GUARD_FILES:
     _p = os.path.join(ROOT, _name)

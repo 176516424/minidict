@@ -35,7 +35,7 @@ def check_true(name, cond):
 
 
 # ---- 守卫：测试前后根目录运行时 json 保持原样 ----
-_GUARD_FILES = ["dicts.json", "history.json", "mywords.json", "hotkeys.json"]
+_GUARD_FILES = ["dicts.json", "history.json", "mywords.json", "practice.json", "hotkeys.json"]
 _snap = {}
 for _name in _GUARD_FILES:
     _p = os.path.join(ROOT, _name)

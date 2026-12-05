@@ -28,11 +28,13 @@ from minidict.subwindows import SubwindowMixin
 from minidict.render import RenderMixin
 from minidict.sentence import SentenceMixin
 from minidict.querylog import get_log
+from minidict.practice import PracticeBook
 
 ASSETS = os.path.join(ROOT, "assets")          # 随程序分发的数据文件
 BUILTIN = os.path.join(ASSETS, "builtin.csv")
 CONFIG = os.path.join(ROOT, "dicts.json")       # 用户运行时数据，放仓库根
 MYWORDS = os.path.join(ROOT, "mywords.json")
+PRACTICE = os.path.join(ROOT, "practice.json")
 HISTORY = os.path.join(ROOT, "history.json")
 HOTKEYS_CFG = os.path.join(ROOT, "hotkeys.json")   # 热键用户配置（可改键）
 SETTINGS = os.path.join(ROOT, "settings.json")     # 通用设置（日志隐私开关等）
@@ -117,6 +119,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self._load_dicts()
 
         self.mywords = MyWords(MYWORDS)
+        self.practice = PracticeBook(PRACTICE)
         self._seed_mywords()
 
         self.history = History(HISTORY)
@@ -573,6 +576,7 @@ class MiniDictApp(SnipMixin, SelectMixin, SubwindowMixin, RenderMixin, SentenceM
         self.tools_btn = ttk.Menubutton(bottom, text="☰ 工具", direction="above")
         tools_menu = tk.Menu(self.tools_btn, tearoff=0, font=(_ui.FONT_FAMILY, 10))
         tools_menu.add_command(label="我的单词", command=self._open_mywords)
+        tools_menu.add_command(label="单词卡片练习", command=self._open_practice)
         tools_menu.add_command(label="历史", command=self._open_history)
         tools_menu.add_command(label="快捷键", command=self._open_hotkey_cfg)
         tools_menu.add_command(label="日志", command=self._open_log_settings)

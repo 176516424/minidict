@@ -5,11 +5,14 @@
 import os
 import json
 import shutil
+import threading
 import tkinter as tk
+from datetime import datetime
 from tkinter import ttk, messagebox, filedialog
 
 from minidict import ui as _ui
 from minidict import ROOT
+from minidict.practice import RATING_LABELS
 
 
 class SubwindowMixin:
@@ -26,13 +29,17 @@ class SubwindowMixin:
         count_label.pack(anchor="w")
         body = ttk.Frame(win, padding=(12, 0, 12, 0))
         body.pack(fill="both", expand=True)
+        visible_words = []
 
         def rebuild():
             """按当前收藏重建列表区：删到空自动切空态文案。"""
             for c in body.winfo_children():
                 c.destroy()
-            count_label.configure(text=f"共 {len(self.mywords)} 个单词")
+            counts = self.practice.counts(self.mywords.all())
+            count_label.configure(
+                text=f"共 {counts['total']} 个单词 · 已练习 {counts['reviewed']} · 到期 {counts['due']}")
             words = list(self.mywords.all())
+            visible_words[:] = words
             if not words:
                 ttk.Label(body, text="还没有收藏的单词\n\n查到词后点「☆ 加入我的单词」收藏",
                           foreground=_ui.INK_GRAY, padding=12, justify="center"
@@ -44,7 +51,21 @@ class SubwindowMixin:
             sb.pack(fill="y", side="right")
             lb.configure(yscrollcommand=sb.set)
             for w in words:
-                lb.insert("end", w)
+                record = self.practice.get(w)
+                if record:
+                    label = RATING_LABELS.get(record.get("familiarity"), "已练习")
+                    raw_stamp = record.get("last_reviewed_at") or ""
+                    try:
+                        stamp = datetime.fromisoformat(raw_stamp.replace("Z", "+00:00")) \
+                            .astimezone().strftime("%Y-%m-%d %H:%M")
+                    except (TypeError, ValueError):
+                        stamp = raw_stamp[:16]
+                    detail = f"{label} · {record.get('review_count', 0)} 次"
+                    if stamp:
+                        detail += f" · {stamp}"
+                else:
+                    detail = "未练习"
+                lb.insert("end", f"{w}    · {detail}")
             lb.bind("<Double-Button-1>", lambda e: lookup_sel())
 
         def _current_lb():
@@ -57,7 +78,7 @@ class SubwindowMixin:
                 return
             sel = lb.curselection()
             if sel:
-                self.var.set(lb.get(sel[0]))
+                self.var.set(visible_words[sel[0]])
                 self._do_search()
                 win.destroy()
 
@@ -68,7 +89,7 @@ class SubwindowMixin:
             sel = lb.curselection()
             if not sel:
                 return
-            w = lb.get(sel[0])
+            w = visible_words[sel[0]]
             self.mywords.remove(w)
             if self.current_word == w:
                 self._update_star()
@@ -78,9 +99,220 @@ class SubwindowMixin:
         rebuild()
         btns = ttk.Frame(win, padding=(12, 8, 12, 12))
         btns.pack(fill="x")
+
+        def start_practice():
+            win.destroy()
+            self._open_practice()
+
         ttk.Button(btns, text="查这个词", command=lookup_sel).pack(side="left")
+        ttk.Button(btns, text="开始练习", command=start_practice).pack(side="left", padx=(8, 0))
         ttk.Button(btns, text="删除", command=remove_sel).pack(side="left", padx=8)
         ttk.Button(btns, text="关闭", command=win.destroy).pack(side="right")
+        return win
+
+    def _open_practice(self):
+        """快速刷我的单词卡片，并将每次熟悉度评分保存到本地。"""
+        win = tk.Toplevel(self.root)
+        win.title("单词卡片练习")
+        win.geometry("640x520")
+        win.minsize(500, 420)
+        win.transient(self.root)
+        win.grab_set()
+
+        panel = ttk.Frame(win, padding=(22, 18))
+        panel.pack(fill="both", expand=True)
+        footer = ttk.Frame(win, padding=(14, 8, 14, 12))
+        footer.pack(fill="x")
+        ttk.Button(footer, text="关闭", command=win.destroy).pack(side="right")
+
+        mode_var = tk.StringVar(value="due")
+        count_var = tk.StringVar(value="20")
+        session_words = []
+        cursor = 0
+        revealed = False
+        scores = {rating: 0 for rating in RATING_LABELS}
+        availability = None
+
+        def clear_panel():
+            for child in panel.winfo_children():
+                child.destroy()
+
+        def available_words(mode=None):
+            return self.practice.select_words(
+                self.mywords.all(), mode or mode_var.get(), 99999)
+
+        def export_records():
+            path = filedialog.asksaveasfilename(
+                parent=win, title="导出单词练习记录", defaultextension=".json",
+                initialfile="minidict-practice.json",
+                filetypes=[("JSON 文件", "*.json"), ("所有文件", "*.*")])
+            if not path:
+                return
+            try:
+                self.practice.export_to(path)
+            except Exception as exc:
+                messagebox.showerror("导出失败", f"无法导出练习记录：\n{exc}", parent=win)
+            else:
+                messagebox.showinfo("导出完成", f"练习记录已导出到：\n{path}", parent=win)
+
+        def update_available(*_):
+            mode = mode_var.get()
+            total = len(available_words(mode))
+            selected = min(total, int(count_var.get() or "20"))
+            mode_text = {"due": "到期 / 未练", "weak": "不熟悉", "random": "全部随机"}.get(mode, mode)
+            if availability is not None and availability.winfo_exists():
+                availability.configure(text=f"{mode_text}：可练 {total} 个，本轮最多 {selected} 个")
+
+        def render_setup():
+            nonlocal availability
+            availability = None
+            clear_panel()
+            ttk.Label(panel, text="单词卡片练习", font=_ui.F_TITLE,
+                      foreground=_ui.ACCENT).pack(anchor="w", pady=(0, 4))
+            ttk.Label(panel, text="先看单词，想好答案后翻面；每张卡片用 1 / 2 / 3 快速记录熟悉度。",
+                      wraplength=570, justify="left", foreground=_ui.INK_MUTED).pack(anchor="w", pady=(0, 16))
+            reviewed = self.practice.counts(self.mywords.all())["reviewed"]
+            ttk.Label(panel, text=f"我的单词：{len(self.mywords)} 个 · 已有复习记录：{reviewed} 个").pack(
+                anchor="w", pady=(0, 8))
+            ttk.Label(panel, text="练习范围").pack(anchor="w")
+            choices = ttk.Frame(panel)
+            choices.pack(anchor="w", fill="x", pady=(2, 8))
+            for value, text in (("due", "到期优先（含未练）"),
+                                ("weak", "不熟优先（未练 / 模糊 / 不认识）"),
+                                ("random", "全部随机")):
+                ttk.Radiobutton(choices, text=text, value=value, variable=mode_var,
+                                command=update_available).pack(anchor="w", pady=2)
+            row = ttk.Frame(panel)
+            row.pack(anchor="w", pady=(4, 8))
+            ttk.Label(row, text="每轮数量").pack(side="left")
+            combo = ttk.Combobox(row, textvariable=count_var, values=("10", "20", "50"),
+                                 state="readonly", width=6)
+            combo.pack(side="left", padx=(8, 0))
+            combo.bind("<<ComboboxSelected>>", update_available)
+            availability = ttk.Label(panel, foreground=_ui.INK_MUTED)
+            availability.pack(anchor="w", pady=(2, 16))
+            ttk.Button(panel, text="开始复习", command=start_session).pack(anchor="w")
+            ttk.Button(panel, text="导出练习记录…", command=export_records).pack(anchor="w", pady=(8, 0))
+            update_available()
+
+        def render_card():
+            nonlocal revealed
+            clear_panel()
+            if cursor >= len(session_words):
+                render_summary()
+                return
+            word = session_words[cursor]
+            ttk.Label(panel, text=f"第 {cursor + 1} / {len(session_words)} 张",
+                      foreground=_ui.INK_MUTED).pack(anchor="w")
+            ttk.Label(panel, text=f"认识 {scores['known']}  ·  模糊 {scores['unsure']}  ·  不认识 {scores['unknown']}",
+                      foreground=_ui.INK_MUTED).pack(anchor="e", pady=(0, 24))
+            ttk.Label(panel, text=word, font=_ui.F_TITLE, foreground=_ui.ACCENT,
+                      wraplength=570, justify="center").pack(fill="x", pady=(18, 10))
+            ttk.Button(panel, text="🔊 发音", command=lambda w=word: threading.Thread(
+                target=self._speak_worker, args=(w,), daemon=True).start()).pack(pady=(0, 14))
+            ttk.Separator(panel).pack(fill="x", pady=(4, 14))
+            if revealed:
+                found = self._lookup_zh(word)
+                if found:
+                    actual, gloss = found
+                    if actual.casefold() != word.casefold():
+                        gloss = f"词形还原：{actual}\n\n{gloss}"
+                    ttk.Label(panel, text=gloss, font=_ui.F_CJK_BODY,
+                              wraplength=570, justify="left").pack(fill="x", pady=(4, 18))
+                else:
+                    ttk.Label(panel, text="当前启用词库中没有找到释义。\n仍可按你的记忆选择熟悉程度。",
+                              foreground=_ui.INK_MUTED, wraplength=570,
+                              justify="left").pack(fill="x", pady=(4, 18))
+                ratings = ttk.Frame(panel)
+                ratings.pack(pady=8)
+                for key, text in (("known", "认识  (1)"), ("unsure", "模糊  (2)"),
+                                  ("unknown", "不认识  (3)")):
+                    ttk.Button(ratings, text=text, command=lambda r=key: rate(r)).pack(
+                        side="left", padx=5)
+                ttk.Label(panel, text="按 1 / 2 / 3 记录并进入下一张",
+                          foreground=_ui.INK_MUTED).pack(pady=(8, 0))
+            else:
+                ttk.Label(panel, text="先回忆释义，再显示答案。",
+                          foreground=_ui.INK_MUTED).pack(pady=(4, 16))
+                ttk.Button(panel, text="显示释义  (空格)", command=reveal_answer).pack()
+
+        def start_session():
+            nonlocal session_words, cursor, revealed, scores
+            if len(self.mywords) == 0:
+                messagebox.showinfo("没有可练习的单词", "请先在「我的单词」中收藏一些单词。", parent=win)
+                return
+            session_words = self.practice.select_words(
+                self.mywords.all(), mode_var.get(), int(count_var.get()))
+            if not session_words:
+                messagebox.showinfo("暂时没有卡片", "当前练习范围没有可练习的单词。", parent=win)
+                return
+            cursor = 0
+            revealed = False
+            scores = {rating: 0 for rating in RATING_LABELS}
+            render_card()
+
+        def reveal_answer(event=None):
+            nonlocal revealed
+            if cursor < len(session_words) and not revealed:
+                revealed = True
+                render_card()
+            return "break" if event is not None else None
+
+        def rate(rating):
+            nonlocal cursor, revealed
+            if cursor >= len(session_words) or not revealed:
+                return
+            try:
+                self.practice.review(session_words[cursor], rating)
+            except Exception as exc:
+                messagebox.showerror("保存失败", f"练习记录无法写入：\n{exc}", parent=win)
+                return
+            scores[rating] += 1
+            cursor += 1
+            revealed = False
+            render_card()
+
+        def render_summary():
+            clear_panel()
+            total = len(session_words)
+            ttk.Label(panel, text="本轮完成", font=_ui.F_TITLE,
+                      foreground=_ui.ACCENT).pack(anchor="w", pady=(0, 8))
+            ttk.Label(panel, text=f"已记录 {total} 个单词的练习结果。",
+                      font=_ui.F_ENTRY).pack(anchor="w", pady=(0, 12))
+            ttk.Label(panel, text=(f"认识：{scores['known']}    模糊：{scores['unsure']}    "
+                                   f"不认识：{scores['unknown']}"),
+                      font=_ui.F_ENTRY).pack(anchor="w", pady=(0, 14))
+            needs_work = [word for word in session_words
+                          if self.practice.get(word)
+                          and self.practice.get(word).get("familiarity") != "known"]
+            if needs_work:
+                ttk.Label(panel, text="下次优先加强：", foreground=_ui.INK_MUTED).pack(anchor="w")
+                ttk.Label(panel, text="、".join(needs_work[:30]), wraplength=570,
+                          justify="left").pack(anchor="w", pady=(4, 18))
+            else:
+                ttk.Label(panel, text="本轮卡片都标记为认识，继续保持。",
+                          foreground=_ui.INK_MUTED).pack(anchor="w", pady=(0, 18))
+            ttk.Button(panel, text="再练一轮", command=render_setup).pack(anchor="w")
+            ttk.Button(panel, text="导出练习记录…", command=export_records).pack(anchor="w", pady=(8, 0))
+
+        def on_space(event):
+            if session_words:
+                return reveal_answer(event)
+            return None
+
+        def on_rating_key(event, rating):
+            if revealed:
+                rate(rating)
+                return "break"
+            return None
+
+        win.bind("<space>", on_space)
+        win.bind("<KeyPress-1>", lambda event: on_rating_key(event, "known"))
+        win.bind("<KeyPress-2>", lambda event: on_rating_key(event, "unsure"))
+        win.bind("<KeyPress-3>", lambda event: on_rating_key(event, "unknown"))
+        win.bind("<Escape>", lambda event: win.destroy())
+        render_setup()
+        win.after_idle(win.focus_force)
         return win
 
     # ---------- 词库管理 ----------
